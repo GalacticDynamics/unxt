@@ -510,14 +510,7 @@ def pparts(
     '<span>unitsystem</span>(<span>m</span>, <span>s</span>, <span>kg</span>, <span>rad</span>)'
 
     """  # noqa: E501
-    if kw.get("value_spec") is not None:
-        # A unit system has no elements to format; say so rather than quietly
-        # answering with a different rendering.
-        msg = (
-            f"{type(obj).__name__} does not support a value format spec "
-            f"({kw['value_spec']!r}): it has no value to format."
-        )
-        raise TypeError(msg)
+    # No elements to format: a value spec is ignored (wadler-lindig-parts>=0.4).
     unit_kw = {k: v for k, v in kw.items() if k == "unit_style"}
     parts: list[Any] = [wlp.PPart("name", "unitsystem"), wlp.PPart("open", "(", "sep")]
     for i, b in enumerate(obj.base_units):

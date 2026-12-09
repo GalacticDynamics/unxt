@@ -4376,7 +4376,7 @@ requires-dist = [
     { name = "unxts-parametric", marker = "extra == 'parametric'", editable = "packages/unxts.parametric" },
     { name = "unxts-parametric", marker = "extra == 'workspace'", editable = "packages/unxts.parametric" },
     { name = "wadler-lindig", specifier = ">=0.1.8" },
-    { name = "wadler-lindig-parts", specifier = ">=0.2.0" },
+    { name = "wadler-lindig-parts", specifier = ">=0.4.0" },
 ]
 provides-extras = ["all", "backend-astropy", "cpu", "cuda", "cuda12", "cuda12-local", "interop-gala", "interop-mpl", "interop-numpyro", "interop-xarray", "k8s", "linalg", "parametric", "workspace"]
 
@@ -4843,7 +4843,7 @@ requires-dist = [
     { name = "plum-dispatch", specifier = ">=2.5.7,!=2.10.0" },
     { name = "quax", specifier = ">=0.4.6" },
     { name = "unxt", editable = "." },
-    { name = "wadler-lindig-parts", specifier = ">=0.2.0" },
+    { name = "wadler-lindig-parts", specifier = ">=0.4.0" },
 ]
 
 [package.metadata.requires-dev]
@@ -4949,15 +4949,15 @@ wheels = [
 
 [[package]]
 name = "wadler-lindig-parts"
-version = "0.3.0"
+version = "0.4.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "plum-dispatch" },
     { name = "wadler-lindig" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/4a/21/91105479d3706aecb5fc86a4ab7b7995035f260a170cd416787f76090fe1/wadler_lindig_parts-0.3.0.tar.gz", hash = "sha256:bedf88b7a7634ae76cf0d513da9edef5514582b948d55a4634021ec33e25d1e0", size = 69783, upload-time = "2026-11-07T00:39:50.002Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/74/75/34a2914172c780d4bbac43a4175d2d1f51ca7e2574c3d0eb36501e4e21e4/wadler_lindig_parts-0.4.0.tar.gz", hash = "sha256:9eefe3431ac339b4d33123fa8502e47a5d898bc847d5df4da1b29985bc72cb23", size = 78335, upload-time = "2026-12-09T19:16:08.501Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/91/de/b2a3a69768375e52cc9ed50b2df7534f542c7e4e5858e9fbef29f9c19974/wadler_lindig_parts-0.3.0-py3-none-any.whl", hash = "sha256:63cac524c3ee7545b1b76f2a15da2c89f09122c8e3efdfe7cdc6c8942e59baa1", size = 28306, upload-time = "2026-11-07T00:39:48.837Z" },
+    { url = "https://files.pythonhosted.org/packages/cc/92/623a8126dddcf199df4e50282cdc142c7ba4e1f98520fde503ab372551f2/wadler_lindig_parts-0.4.0-py3-none-any.whl", hash = "sha256:5590b1f9f2164d21657b56eab680219ec83933de9bd31b7c78c38e0ff9767c19", size = 31300, upload-time = "2026-12-09T19:16:07.441Z" },
 ]
 
 [[package]]
