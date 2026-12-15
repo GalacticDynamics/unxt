@@ -7,10 +7,15 @@ from typing import Any
 
 from plum import dispatch
 
+from unxt._src.dimensions import name_of
 from unxt.dims import AbstractDimension, dimension_of
 from unxt.units import AbstractUnit
 
 # ------------------------------------
+
+#: Spell out the punctuation of an unknown dimension's powers (``pix-1``,
+#: ``pix1.5``, ``pix1/5``) so distinct powers keep distinct field names.
+_POWER_SYMBOLS = str.maketrans({" ": "_", "-": "_neg", ".": "_pt", "/": "_over"})
 
 
 @dispatch.abstract
@@ -39,12 +44,11 @@ def parse_dimlike_name(pt: str, /) -> str:
     ...     parse_dimlike_name("*62")
     ... except ValueError as e:
     ...     print(e)
-    Input contains non-letter characters
+    Input contains characters other than letters, digits, '_' and spaces
 
     """
-    # A regex search to match anything that's not a letter or a whitespace.
-    if re.search(r"[^a-zA-Z_ ]", pt):
-        msg = "Input contains non-letter characters"
+    if re.search(r"[^a-zA-Z0-9_ ]", pt):
+        msg = "Input contains characters other than letters, digits, '_' and spaces"
         raise ValueError(msg)
 
     return pt.replace(" ", "_")
@@ -65,6 +69,12 @@ def parse_dimlike_name(pt: AbstractDimension, /) -> str:
     >>> parse_dimlike_name(u.dimension("speed"))
     'speed'
 
+    astropy names every dimension it does not recognize ``unknown``, so its
+    irreducible units are spelled out to keep two such dimensions apart:
+
+    >>> parse_dimlike_name(u.dimension_of(u.unit("pix")))
+    'unknown_pix'
+
     """
     # A dimension can carry several equivalent physical-type aliases (e.g.
     # ``speed`` / ``velocity``), held in an unordered ``_physical_type``. Pick
@@ -72,7 +82,11 @@ def parse_dimlike_name(pt: AbstractDimension, /) -> str:
     # and class identity of any dynamically generated unit system -- is
     # deterministic across runs and ``PYTHONHASHSEED`` (``min`` also happens to
     # yield ``"speed"`` over ``"velocity"``).
-    return parse_dimlike_name(min(pt._physical_type))  # noqa: SLF001
+    name = min(pt._physical_type)  # noqa: SLF001
+    if name == "unknown":
+        spelled = name_of(pt).translate(_POWER_SYMBOLS)
+        name += "_" + re.sub(r"[^a-zA-Z0-9_]", "_", spelled)
+    return parse_dimlike_name(name)
 
 
 @dispatch
