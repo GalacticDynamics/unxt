@@ -107,6 +107,9 @@ An alias expands textually into keywords before parsing. It introduces no meanin
 >>> f"{usys:dims}"
 'LTMAUnitSystem(length, time, mass, angle)'
 
+>>> f"{usys:.2f}"  # no values to format: same as the product layout
+'unitsystem(kpc, Myr, solMass, rad)'
+
 ```
 
 ## Markups
@@ -179,4 +182,4 @@ All of these raise `ValueError` from `__format__`.
 | ambiguous bare keyword | two axes claiming one word |
 | unknown markup | `register_markup` not called for it |
 
-A type that registers no `pparts` renders as `str(obj)` in one fragment, but raises `TypeError` for a value format spec, since it has declared no elements to format.
+Of `unxt`'s own types, a quantity formats its elements with a value format spec and a unit system ignores one. A type that registers no `pparts` follows the engine's defaults; see [how to make a type formattable](https://galacticdynamics.github.io/wadler-lindig-parts/how-to/make-a-type-formattable/) in the `wadler-lindig-parts` docs.

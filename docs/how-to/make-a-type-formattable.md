@@ -47,7 +47,7 @@ Accept `**kw` in your `pparts` and forward it. The engine sends every axis your 
 
 `Interval` never mentions units, and would keep working if `unxt` added another axis tomorrow. That is the whole reason to report fragments instead of a string.
 
-A type that registers no `pparts` still renders — it degrades to `str(obj)` — but asking it for a value format spec raises, since it has declared no elements to format.
+A type that registers no `pparts` falls back to the engine's defaults; the [guide][guide] says what each kind of type gets. A spec that is not a valid Python format spec still raises before anything renders.
 
 ## Registering `unxt`'s own axes is not special
 

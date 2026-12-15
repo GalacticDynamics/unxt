@@ -6,6 +6,7 @@ the registry invariants, which both suites check because the two registries
 differ: this one has `unxt`'s axes and aliases in it.
 """
 
+import dataclasses
 import subprocess
 import sys
 import textwrap
@@ -306,14 +307,30 @@ def test_a_value_spec_does_not_apply_to_call_layout() -> None:
         pspec(u.Q([1.0, 2], "m"), "call-.2f")
 
 
-def test_a_type_with_no_pparts_rejects_a_value_spec() -> None:
-    """Degrading is right for *display*; silently dropping a request is not.
+def test_a_value_spec_is_ignored_by_a_unit_system() -> None:
+    """A unit system has no elements: a value spec renders it as ``product``."""
+    usys = u.unitsystem("m", "s", "kg", "rad")
+    assert pspec(usys, ".2f") == pspec(usys, "product")
+    assert format(usys, "html-.2e") == format(usys, "html")
 
-    A unit system has no elements to format. It must say so rather than
-    quietly render something else.
-    """
-    with pytest.raises(TypeError, match="does not support a value format spec"):
-        pspec(u.unitsystem("m", "s", "kg", "rad"), ".2f")
+
+def test_a_mistyped_spec_still_raises_for_a_unit_system() -> None:
+    with pytest.raises(ValueError, match="not a valid Python format spec"):
+        format(u.unitsystem("m", "s", "kg", "rad"), "nope")
+
+
+def test_a_container_holding_a_unit_system_takes_a_value_spec() -> None:
+    """The quantities are formatted and the unit system prints as it is."""
+
+    @dataclasses.dataclass
+    class Pot:
+        m: u.Q
+        units: object
+
+    pot = Pot(u.Q(1.23456, "Msun"), u.unitsystem("kpc", "Myr", "Msun", "rad"))
+    assert pspec(pot, ".2e") == (
+        "Pot(m=1.23e+00 solMass, units=unitsystem(kpc, Myr, solMass, rad))"
+    )
 
 
 def test_unknown_markup_is_named() -> None:
