@@ -23,9 +23,11 @@ The most direct route is {func}`unxt.unitsystems.unitsystem`, which accepts a `g
 <UnitSystem (kpc, Myr, solMass, rad)>
 
 >>> unxt.unitsystem(gu.galactic)
-unitsystem(['kpc', 'Myr', 'solMass', 'rad'])
+unitsystem(['kpc', 'Myr', 'solMass', 'rad', 'K'])
 
 ```
+
+gala's `galactic` and `solarsystem` become `unxt`'s unit systems of the same name, so the result also has `unxt`'s temperature unit, K. gala unit systems carry no name, so a system is matched with gala's `==`, which compares all its units. A copy of `galactic`, or a system built by hand with all its units including its preferred `km / s`, counts as `galactic`. gala's `solarsystem` has no units beyond its base units, so any gala system equal to it, such as `UnitSystem(AU, yr, Msun, rad)`, counts as `solarsystem`. Any other gala unit system keeps its base units, plus any unit it has of K, A, cd or mol, such as a temperature.
 
 Because the conversions are registered with `plum`, you can equivalently use `plum.convert` with the target type:
 
@@ -35,7 +37,7 @@ Because the conversions are registered with `plum`, you can equivalently use `pl
 
 >>> usys = convert(gu.galactic, unxt.AbstractUnitSystem)
 >>> usys
-unitsystem(['kpc', 'Myr', 'solMass', 'rad'])
+unitsystem(['kpc', 'Myr', 'solMass', 'rad', 'K'])
 
 ```
 
@@ -50,41 +52,35 @@ The reverse conversion goes through `plum.convert` with `gala.units.UnitSystem` 
 
 ```
 
+`unxt`'s `galactic` and `solarsystem`, and any `unxt` system equal to them, become gala's systems of the same name, so the temperature unit is dropped. `unxt`'s `dimensionless` becomes gala's `dimensionless`.
+
 ## Round trip
 
-Converting a unit system to the other library and back gives you the same **base units**, and the repr is identical:
+gala's `galactic` and `solarsystem` round-trip exactly, because each library's named system converts to the other's:
 
 ```{code-block} python
 
->>> back = convert(convert(gu.galactic, unxt.AbstractUnitSystem), gu.UnitSystem)
->>> back
-<UnitSystem (kpc, Myr, solMass, rad)>
+>>> convert(convert(gu.galactic, unxt.AbstractUnitSystem), gu.UnitSystem) is gu.galactic
+True
 
 ```
 
 :::{warning}
 
-The round trip is **not** lossless, and the recovered system does not compare equal to the original:
+Other gala unit systems lose any **preferred units** for derived dimensions on a round trip. A `gala.units.UnitSystem` can register a preferred unit for a _derived_ dimension alongside its base units, such as `km / s` for speeds:
 
 ```{code-block} python
 
->>> back == gu.galactic
-False
-
-```
-
-A `gala.units.UnitSystem` can register a preferred unit for a _derived_ dimension alongside its base units, and `gala.galactic` does exactly that — it prefers `km / s` for velocity, even though its base units would give `kpc / Myr`:
-
-```{code-block} python
-
->>> gu.galactic["speed"]
+>>> import astropy.units as apyu
+>>> usys = gu.UnitSystem(apyu.pc, apyu.Myr, apyu.Msun, apyu.rad, apyu.km / apyu.s)
+>>> usys["speed"]
 Unit("km / s")
+>>> convert(convert(usys, unxt.AbstractUnitSystem), gu.UnitSystem)["speed"]
+Unit("pc / Myr")
 
 ```
 
-An `unxt` unit system has no slot for that: it holds one unit per _base_ dimension and composes everything else, so `usys["velocity"]` is always `kpc / Myr`. The preference is dropped on the way in and cannot be reconstructed on the way back.
-
-If you need the original object, keep a reference to it rather than round-tripping. If you only need the base units, the round trip is fine.
+The conversion to `unxt` keeps only a system's base units, plus any unit of K, A, cd or mol, and `unxt` composes the rest. The preference is dropped on the way in and cannot be reconstructed on the way back. If you need the original object, keep a reference to it.
 
 :::
 
