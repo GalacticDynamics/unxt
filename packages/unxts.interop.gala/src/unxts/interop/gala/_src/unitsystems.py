@@ -71,7 +71,7 @@ def unitsystem(value: gala.units.UnitSystem, /) -> AbstractUnitSystem:
 
 # gala's core units are a length, time, mass and angle. Of the other units a
 # gala system can hold, only units of these bases are kept.
-_EXTRA_BASES = frozenset((apyu.K, apyu.A, apyu.cd, apyu.mol))
+_EXTRA_BASES = frozenset(map(apyu.Unit, ("K", "A", "cd", "mol")))
 
 
 def _is_extra_base(x: AstropyUnit, /) -> bool:
