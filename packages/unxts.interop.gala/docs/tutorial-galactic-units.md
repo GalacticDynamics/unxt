@@ -33,11 +33,11 @@ Kiloparsecs, megayears, solar masses, radians.
 ```{code-block} python
 >>> usys = u.unitsystem(gu.galactic)
 >>> usys
-unitsystem(['kpc', 'Myr', 'solMass', 'rad'])
+unitsystem(['kpc', 'Myr', 'solMass', 'rad', 'K'])
 
 ```
 
-Same four units, now an `unxt` unit system.
+The same four units plus a temperature unit, K, because gala's `galactic` becomes `unxt`'s `galactic`.
 
 ## Ask it for units by dimension
 
