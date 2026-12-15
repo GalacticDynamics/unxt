@@ -6,11 +6,20 @@ __all__ = (
 )
 
 
+from contextlib import suppress
+
+import astropy.units as apyu
 import gala.units
 from astropy.units import UnitBase as AstropyUnit
 from plum import conversion_method, convert, dispatch
 
-from unxt.unitsystems import AbstractUnitSystem, DimensionlessUnitSystem, dimensionless
+from unxt.unitsystems import (
+    AbstractUnitSystem,
+    DimensionlessUnitSystem,
+    dimensionless,
+    galactic,
+    solarsystem,
+)
 
 
 @dispatch
@@ -28,9 +37,49 @@ def unitsystem(value: gala.units.UnitSystem, /) -> AbstractUnitSystem:
     >>> u.unitsystem(usys)
     unitsystem(['km', 's', 'solMass', 'rad'])
 
+    A unit of K, A, cd or mol, such as a temperature, is kept:
+
+    >>> u.unitsystem(gu.UnitSystem(apyu.kpc, apyu.Myr, apyu.Msun, apyu.rad, apyu.K))
+    unitsystem(['kpc', 'Myr', 'solMass', 'rad', 'K'])
+
+    gala's ``galactic`` and ``solarsystem`` become unxt's unit systems of the
+    same name:
+
+    >>> u.unitsystem(gu.galactic) is u.unitsystems.galactic
+    True
+
+    gala unit systems carry no name, so a system is matched with gala's ``==``,
+    which compares all its units. A hand-built ``UnitSystem(kpc, Myr, Msun, rad)``
+    lacks the ``km / s`` that gala's ``galactic`` prefers for speeds, so it
+    stays a four-unit system. gala's ``solarsystem`` has no units beyond its
+    base units, so a hand-built ``UnitSystem(AU, yr, Msun, rad)`` is
+    ``solarsystem``.
+
     """
-    # Create a new unit system instance, and possibly class.
-    return unitsystem(*value._core_units)  # noqa: SLF001
+    for named, out in (
+        (gala.units.galactic, galactic),
+        (gala.units.solarsystem, solarsystem),
+    ):
+        # gala's ``==`` raises if ``value`` has a unit ``named`` cannot look up
+        # or compare, such as a temperature or a logarithmic unit.
+        with suppress(ValueError, AttributeError):
+            if value == named:
+                return out
+    extras = (x for x in value._registry.values() if _is_extra_base(x))  # noqa: SLF001
+    return unitsystem(*value._core_units, *extras)  # noqa: SLF001
+
+
+# gala's core units are a length, time, mass and angle. Of the other units a
+# gala system can hold, only units of these bases are kept.
+_EXTRA_BASES = frozenset((apyu.K, apyu.A, apyu.cd, apyu.mol))
+
+
+def _is_extra_base(x: AstropyUnit, /) -> bool:
+    """Whether ``x`` is a unit (e.g. mK) of a base in `_EXTRA_BASES`."""
+    d = x.decompose()
+    # gala can wrap a logarithmic unit, e.g. dex(K), in a unit that decomposes
+    # back to the logarithmic unit.
+    return isinstance(d, AstropyUnit) and d.powers == [1] and d.bases[0] in _EXTRA_BASES
 
 
 @dispatch
@@ -108,5 +157,18 @@ def convert_unxt_unitsystem_to_gala_unitsystem(
     >>> convert(usys, gu.UnitSystem)
     <UnitSystem (km, s, solMass, rad)>
 
+    unxt's ``galactic`` and ``solarsystem``, and any unxt system equal to them,
+    become gala's systems of the same name, so the temperature unit is dropped.
+    unxt's ``dimensionless`` becomes gala's ``dimensionless``.
+
+    >>> convert(u.unitsystems.galactic, gu.UnitSystem) is gu.galactic
+    True
+
     """
+    if usys == galactic:
+        return gala.units.galactic
+    if usys == solarsystem:
+        return gala.units.solarsystem
+    if isinstance(usys, DimensionlessUnitSystem):
+        return gala.units.dimensionless
     return gala.units.UnitSystem(*(convert(u, AstropyUnit) for u in usys.base_units))
