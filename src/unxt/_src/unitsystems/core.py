@@ -5,6 +5,7 @@ __all__ = ("unitsystem", "unitsystem_of")
 
 from collections.abc import Sequence
 from dataclasses import field, make_dataclass
+from functools import partial
 from typing import Annotated, Any
 
 import equinox as eqx
@@ -58,7 +59,9 @@ def unitsystem(usys: AbstractUnitSystem, /) -> AbstractUnitSystem:
 
 
 @dispatch
-def unitsystem(seq: Sequence[Any], /) -> AbstractUnitSystem:
+def unitsystem(
+    seq: Sequence[Any], /, *, derived: Sequence[Any] = ()
+) -> AbstractUnitSystem:
     """Build a unit system from a sequence of units.
 
     Examples
@@ -80,12 +83,17 @@ def unitsystem(seq: Sequence[Any], /) -> AbstractUnitSystem:
     >>> u.unitsystem(["km"])
     unitsystem(['km'])
 
+    Named units for derived dimensions are labels, given as ``derived``:
+
+    >>> u.unitsystem(["cm", "s", "g"], derived=["erg"])
+    unitsystem(['cm', 's', 'g'], derived=['erg'])
+
     """
     # Elements of an explicit sequence are units. Convert them up front so a
     # single-element list dispatches to the unit-building path below rather than
     # to the ``str`` named-system lookup (``unitsystem(["km"])`` must not become
     # ``unitsystem("km")``).
-    return unitsystem(*map(unit, seq)) if len(seq) > 0 else dimensionless
+    return unitsystem(*map(unit, seq), derived=derived)
 
 
 @dispatch
@@ -103,7 +111,7 @@ def unitsystem(_: None, /) -> DimensionlessUnitSystem:
 
 
 @dispatch
-def unitsystem(*args: Any) -> AbstractUnitSystem:
+def unitsystem(*args: Any, derived: Sequence[Any] = ()) -> AbstractUnitSystem:
     """Convert a set of arguments to a UnitSystem.
 
     Examples
@@ -119,13 +127,29 @@ def unitsystem(*args: Any) -> AbstractUnitSystem:
     >>> unitsystem()
     DimensionlessUnitSystem()
 
+    ``derived`` names units for derived dimensions. Each is a label, not a base
+    unit, and must equal the unit the base units compose:
+
+    >>> usys = unitsystem("cm", "s", "g", derived=["erg"])
+    >>> usys["energy"], len(usys)
+    (Unit("erg"), 3)
+
+    >>> try:
+    ...     unitsystem("m", "s", "kg", derived=["erg"])
+    ... except ValueError as e:
+    ...     print(e)
+    derived unit 'erg' is not a label for this system: the base units compose
+    'kg m2 / s2'. A derived unit must equal the composed unit exactly.
+
     """
     # No units -> the dimensionless system. Building an empty ``UnitSystem()``
     # here would be a distinct, non-``dimensionless`` class that then answers
     # every derived-dimension lookup with a silent SI default. Mirror the empty
     # ``Sequence`` dispatch, which already returns the dimensionless singleton.
+    derived = tuple(map(unit, derived))
     if not args:
-        return dimensionless
+        # Labels without units still go through validation, which rejects them.
+        return DimensionlessUnitSystem(derived=derived) if derived else dimensionless
 
     # Convert everything to a unit
     args = tuple(map(unit, args))
@@ -151,7 +175,8 @@ def unitsystem(*args: Any) -> AbstractUnitSystem:
     unit_by_dim = dict(zip(dims, args, strict=True))
     reg_cls = base.registered_unitsystem(dims)
     if reg_cls is not None:
-        return reg_cls(*(unit_by_dim[d] for d in reg_cls._base_dimensions))  # noqa: SLF001
+        units = (unit_by_dim[d] for d in reg_cls._base_dimensions)  # noqa: SLF001
+        return reg_cls(*units, derived=derived)
 
     # Registered classes are already checked; a new one is checked here, before
     # the units are sorted, so the error names the units as given.
@@ -176,7 +201,8 @@ def unitsystem(*args: Any) -> AbstractUnitSystem:
     ]
 
     def _reduce_(self: AbstractUnitSystem) -> tuple:
-        return (_call_unitsystem, self.base_units, None, None, None, None)
+        rebuild = partial(_call_unitsystem, derived=self.derived)
+        return (rebuild, self.base_units, None, None, None, None)
 
     # Make and register the dataclass class
     unitsystem_cls: type[AbstractUnitSystem] = make_dataclass(
@@ -198,7 +224,7 @@ def unitsystem(*args: Any) -> AbstractUnitSystem:
     jtu.register_static(unitsystem_cls)
 
     # Make the dataclass instance
-    return unitsystem_cls(*args)
+    return unitsystem_cls(*args, derived=derived)
 
 
 @dispatch
@@ -498,8 +524,8 @@ def unitsystem(flag: type[AtomicUSysFlag], /, *args: Any) -> AbstractUnitSystem:
 # ----
 
 
-def _call_unitsystem(*args: Any) -> AbstractUnitSystem:
-    return unitsystem(*args)
+def _call_unitsystem(*args: Any, derived: Sequence[Any] = ()) -> AbstractUnitSystem:
+    return unitsystem(*args, derived=derived)
 
 
 # ===================================================================

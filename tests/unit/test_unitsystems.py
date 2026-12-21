@@ -942,3 +942,129 @@ class TestUnitSystemRendering:
         """
         for usys in (u.unitsystem("m", "s", "kg", "rad"), u.unitsystem(["km"])):
             assert repr(usys).startswith("unitsystem(")
+
+
+# ===================================================================
+# Named derived units: labels inside a system, not part of its definition
+
+
+CGS_LABELS = {
+    "force": "dyn",
+    "energy": "erg",
+    "pressure": "Ba",
+    "dynamic viscosity": "P",
+    "kinematic viscosity": "St",
+}
+
+
+@pytest.mark.parametrize(("dim", "label"), CGS_LABELS.items())
+def test_cgs_derived_units_are_named(dim, label):
+    """``cgs`` looks up its named derived units, e.g. erg for energy."""
+    assert cgs[dim].to_string() == label
+
+
+def test_cgs_derived_units_do_not_define_the_system():
+    """The labels stay out of the base units, the length and the class."""
+    plain = unitsystem("cm", "s", "g", "rad")
+    assert cgs.base_units == plain.base_units
+    assert list(cgs) == list(plain)
+    assert len(cgs) == 4
+    assert type(cgs) is type(plain)
+    assert cgs.base_dimensions == plain.base_dimensions
+
+
+def test_derived_unit_falls_back_to_composition():
+    """A dimension without a label is composed from the base units."""
+    assert cgs["velocity"] == unit("cm / s")
+    assert cgs["length"] == unit("cm")
+
+
+def test_derived_units_given_to_unitsystem():
+    """``unitsystem`` takes the labels as ``derived``, units or strings."""
+    usys = unitsystem("cm", "s", "g", derived=["erg", apyu.dyn])
+    assert usys.derived == (unit("erg"), unit("dyn"))
+    assert usys["energy"].to_string() == "erg"
+    assert usys["force"].to_string() == "dyn"
+    assert unitsystem(["cm", "s", "g"], derived=["erg"]) == unitsystem(
+        "cm", "s", "g", derived=["erg"]
+    )
+
+
+def test_derived_units_given_to_class():
+    """A unit-system class takes the labels as keyword-only ``derived``."""
+    usys = u.unitsystems.LTMAUnitSystem(
+        unit("cm"), unit("s"), unit("g"), unit("rad"), derived=(unit("erg"),)
+    )
+    assert usys.derived == (unit("erg"),)
+    assert usys["energy"].to_string() == "erg"
+
+
+@pytest.mark.parametrize(
+    ("units", "derived", "match"),
+    [
+        # erg is 1e-7 m2 kg / s2, not exactly the m, kg, s energy unit
+        (("m", "s", "kg", "rad"), ["erg"], "'erg'"),
+        # km / s is not kpc / Myr
+        (("kpc", "Myr", "Msun", "rad"), ["km/s"], "'km / s'"),
+        # the ampere does not follow from cm, s, g
+        (("cm", "s", "g", "rad"), ["A"], "'A'"),
+        # a base dimension already has its unit
+        (("cm", "s", "g", "rad"), ["cm"], "'cm'"),
+        # one label per dimension
+        (("cm", "s", "g", "rad"), ["erg", "cm2 g / s2"], "'cm2 g / s2'"),
+    ],
+)
+def test_derived_unit_must_equal_the_composed_unit(units, derived, match):
+    """A label must be exactly the unit the base units compose, else it errors."""
+    with pytest.raises(ValueError, match=match):
+        unitsystem(*units, derived=derived)
+
+
+def test_derived_units_set_equality_and_hash():
+    """Systems that differ only in labels are different static values."""
+    plain = unitsystem("cm", "s", "g", "rad")
+    assert cgs != plain
+    assert hash(cgs) != hash(plain)
+    assert cgs == unitsystem("cm", "s", "g", "rad", derived=cgs.derived)
+
+
+def test_derived_units_do_not_share_a_jit_trace():
+    """Under `jax.jit` a label-only difference retraces."""
+    import jax  # noqa: PLC0415
+
+    traces = []
+
+    @jax.jit
+    def f(x, usys):
+        traces.append(usys)
+        return x
+
+    f(1.0, cgs)
+    f(1.0, unitsystem("cm", "s", "g", "rad"))
+    assert len(traces) == 2
+
+
+def test_derived_units_repr_round_trips():
+    """``repr`` shows the labels and rebuilds the system."""
+    assert repr(cgs) == (
+        "unitsystem(['cm', 's', 'g', 'rad'], derived=['dyn', 'erg', 'Ba', 'P', 'St'])"
+    )
+    assert eval(repr(cgs), {"unitsystem": unitsystem}) == cgs  # noqa: S307
+
+
+@pytest.mark.parametrize(
+    "usys", [cgs, unitsystem("cm", "s", "g", derived=["erg"])], ids=["cgs", "new"]
+)
+def test_derived_units_pickle(usys, tmp_path: Path):
+    """Labels survive pickling, for built-in and generated classes."""
+    path = tmp_path / "usys.pkl"
+    path.write_bytes(pickle.dumps(usys))
+    usys2 = pickle.loads(path.read_bytes())  # noqa: S301
+    assert usys2 == usys
+    assert usys2.derived == usys.derived
+
+
+def test_derived_units_without_base_units_rejected():
+    """No units compose a derived one, so labels alone are rejected."""
+    with pytest.raises(ValueError, match="'erg'"):
+        unitsystem(derived=["erg"])

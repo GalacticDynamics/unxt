@@ -3,7 +3,7 @@
 __all__ = ("UNITSYSTEMS_REGISTRY", "AbstractUnitSystem")
 
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any, ClassVar, get_args, get_type_hints
 
@@ -11,14 +11,19 @@ import jax.tree_util as jtu
 import numpy as np
 import wadler_lindig as wl
 import wadler_lindig_parts as wlp
-from astropy.units import NamedUnit, PhysicalType, UnitBase as AstropyUnitBase
+from astropy.units import (
+    NamedUnit,
+    PhysicalType,
+    UnitBase as AstropyUnitBase,
+    UnitsError,
+)
 from astropy.units.physical import _physical_unit_mapping
 
 from is_annotated import isannotated
 
 from .utils import parse_dimlike_name
 from unxt._src import fmt  # noqa: F401  # registers ``abbrev`` and the aliases
-from unxt.dims import AbstractDimension, dimension
+from unxt.dims import AbstractDimension, dimension, dimension_of
 from unxt.units import AbstractUnit, unit
 
 Unit = AstropyUnitBase
@@ -187,7 +192,22 @@ class AbstractUnitSystem:
     >>> len(usys)
     5
 
+    A system can also name units for derived dimensions. These are labels, not
+    base units: each must equal the unit the base units compose, exactly.
+
+    >>> usys = unitsystem("cm", "s", "g", derived=["erg"])
+    >>> usys["energy"]
+    Unit("erg")
+    >>> len(usys)
+    3
+
     """
+
+    #: Named units for derived dimensions, e.g. ``erg`` for energy in ``cgs``.
+    #: They are labels: each equals the unit its base units compose, and they
+    #: stay out of `base_units`, `len`, iteration and the class. They are part
+    #: of ``==`` and `hash`, so a label-only difference retraces under `jax.jit`.
+    derived: tuple[AbstractUnit, ...] = field(default=(), kw_only=True)
 
     # ===============================================================
     # Class-level
@@ -267,6 +287,26 @@ class AbstractUnitSystem:
         cls._base_field_names = field_names
         _UNITSYSTEMS_REGISTRY[dims] = cls
 
+    def __post_init__(self) -> None:
+        dims = [dimension_of(d) for d in self.derived]
+        for i, (d, dim) in enumerate(zip(self.derived, dims, strict=True)):
+            if dim in self._dimension_to_field or dim in dims[:i]:
+                why = f"its dimension {dim!r} already has a unit in this system"
+            else:
+                try:
+                    composed = self._compose(dim)
+                except (KeyError, UnitsError):
+                    why = "the base units cannot compose it"
+                else:
+                    if d == composed:
+                        continue
+                    why = f"the base units compose {composed.to_string()!r}"
+            msg = (
+                f"derived unit {d.to_string()!r} is not a label for this system: "
+                f"{why}. A derived unit must equal the composed unit exactly."
+            )
+            raise ValueError(msg)
+
     # ===============================================================
     # USys API
 
@@ -301,6 +341,11 @@ class AbstractUnitSystem:
         >>> usys["velocity"]
         Unit("m / s")
 
+        A derived dimension with a named unit returns that unit:
+
+        >>> unitsystem("cm", "s", "g", derived=["erg"])["energy"]
+        Unit("erg")
+
         """
         key = dimension(key)
         # Use the stored dimension -> field-name pairing rather than re-deriving
@@ -314,7 +359,13 @@ class AbstractUnitSystem:
         field = self._dimension_to_field.get(key)
         if field is not None:
             return getattr(self, field)
+        for d in self.derived:
+            if dimension_of(d) == key:
+                return d
+        return self._compose(key)
 
+    def _compose(self, key: AbstractDimension, /) -> AbstractUnit:
+        """Compose the unit of a derived dimension from the base units."""
         out: AbstractUnit
         for k, v in _physical_unit_mapping.items():
             if v == key:
@@ -452,7 +503,19 @@ class AbstractUnitSystem:
         # *system* name rather than a unit, so a one-unit system needs the list
         # to reconstruct -- and using it at every arity keeps one spelling
         # instead of a special case that only shows up for ``n == 1``.
-        return call("unitsystem([", [repr(s) for s in strs], end="])")
+        if not self.derived:
+            return call("unitsystem([", [repr(s) for s in strs], end="])")
+        labels = [repr(d.to_string()) for d in self.derived]
+        return wl.bracketed(
+            begin=wl.TextDoc("unitsystem("),
+            docs=[
+                call("[", [repr(s) for s in strs], end="]"),
+                call("derived=[", labels, end="]"),
+            ],
+            sep=wl.comma,
+            end=wl.TextDoc(")"),
+            indent=indent,
+        )
 
     def __repr__(self) -> str:
         """Return a *reconstructing* representation: ``eval(repr(u)) == u``.

@@ -67,12 +67,13 @@ si = SIUnitSystem(
     angle=unit("radian"),
 )
 
-#: Centimeter, gram, second unit system
+#: Centimeter, gram, second unit system, with its named derived units
 cgs = LTMAUnitSystem(
     length=unit("centimeter"),
     time=unit("second"),
     mass=unit("gram"),
     angle=unit("radian"),
+    derived=tuple(map(unit, ("dyn", "erg", "Ba", "P", "St"))),
 )
 
 
