@@ -404,6 +404,13 @@ def test_units_of_distinct_unknown_dimensions():
     assert len(unitsystem("pix(3/2)", "pix(1/5)", "pix(-3/2)")) == 3
 
 
+@pytest.mark.parametrize("esu_or_emu", ["Fr", "statA", "abC", "Bi"])
+def test_units_of_esu_and_emu_dimensions(esu_or_emu):
+    """A unit of an ESU or EMU dimension, whose astropy name has parentheses."""
+    usys = unitsystem("kpc", esu_or_emu)
+    assert usys[u.dimension_of(unit(esu_or_emu))] == unit(esu_or_emu)
+
+
 def test_parse_dimlike_name_is_deterministic_for_multialias_dimensions():
     """A dimension with several physical-type aliases resolves to a stable name.
 

@@ -75,6 +75,9 @@ def parse_dimlike_name(pt: AbstractDimension, /) -> str:
     >>> parse_dimlike_name(u.dimension_of(u.unit("pix")))
     'unknown_pix'
 
+    >>> parse_dimlike_name(u.dimension_of(u.unit("Fr")))  # electrical charge (ESU)
+    'electrical_charge_ESU'
+
     """
     # A dimension can carry several equivalent physical-type aliases (e.g.
     # ``speed`` / ``velocity``), held in an unordered ``_physical_type``. Pick
@@ -84,9 +87,10 @@ def parse_dimlike_name(pt: AbstractDimension, /) -> str:
     # yield ``"speed"`` over ``"velocity"``).
     name = min(pt._physical_type)  # noqa: SLF001
     if name == "unknown":
-        spelled = name_of(pt).translate(_POWER_SYMBOLS)
-        name += "_" + re.sub(r"[^a-zA-Z0-9_]", "_", spelled)
-    return parse_dimlike_name(name)
+        name += "_" + name_of(pt).translate(_POWER_SYMBOLS)
+    # Some names have characters a field name cannot, e.g. astropy's
+    # "electrical charge (ESU)", or a custom unit's name.
+    return parse_dimlike_name(re.sub(r"[^a-zA-Z0-9_]+", "_", name).strip("_"))
 
 
 @dispatch
