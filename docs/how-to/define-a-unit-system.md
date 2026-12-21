@@ -12,7 +12,7 @@ unitsystem(['m', 's'])
 
 ## Write the subclass
 
-Declare one `Annotated` field per base dimension, pairing the unit type with the dimension it measures. The class must be a frozen dataclass and must be registered as a static JAX pytree node, exactly as the built-in systems are:
+Declare one `Annotated` field per base dimension, pairing the unit type with the dimension it measures. The class must be a frozen dataclass and must be registered as a static JAX pytree node, exactly as the built-in systems are. The dimensions must be independent: a class with length, time and speed fields is rejected when it is defined, because speed is length over time.
 
 ```{code-block} python
 >>> from dataclasses import dataclass

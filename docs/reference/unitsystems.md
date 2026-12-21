@@ -20,7 +20,7 @@ unitsystem(['m', 'kg', 's', 'mol', 'A', 'K', 'cd', 'rad'])
 ```{code-block} python
 >>> from unxt.unitsystems import cgs
 >>> cgs
-unitsystem(['cm', 'g', 's', 'dyn', 'erg', 'Ba', 'P', 'St', 'rad'])
+unitsystem(['cm', 's', 'g', 'rad'])
 ```
 
 ```{code-block} python
@@ -79,7 +79,7 @@ Natural unit systems are _numeric_ only: they do not add equivalencies between d
 unitsystem(['m', 'kg', 's', 'mol', 'A', 'K', 'cd', 'rad'])
 
 >>> unitsystem("cgs")
-unitsystem(['cm', 'g', 's', 'dyn', 'erg', 'Ba', 'P', 'St', 'rad'])
+unitsystem(['cm', 's', 'g', 'rad'])
 
 >>> unitsystem("galactic")
 unitsystem(['kpc', 'Myr', 'solMass', 'rad', 'K'])

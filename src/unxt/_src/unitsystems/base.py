@@ -2,12 +2,13 @@
 
 __all__ = ("UNITSYSTEMS_REGISTRY", "AbstractUnitSystem")
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, ClassVar, get_args, get_type_hints
 
 import jax.tree_util as jtu
+import numpy as np
 import wadler_lindig as wl
 import wadler_lindig_parts as wlp
 from astropy.units import NamedUnit, PhysicalType, UnitBase as AstropyUnitBase
@@ -56,6 +57,36 @@ def registered_unitsystem(
 #: Declared here rather than imported from ``realizations`` because that module
 #: imports *this* one; the dependency points inward and the consumer registers.
 NAME_BY_SYSTEM: dict["AbstractUnitSystem", str] = {}
+
+
+def check_independent(
+    labels: Sequence[str], dims: Sequence[AbstractDimension], /
+) -> None:
+    """Raise if a dimension is a product of powers of the dimensions before it.
+
+    Each dimension is a vector of exponents over astropy's irreducible units
+    (m, s, kg, rad, K, ...). A lone dimension is always independent, which keeps
+    a dimensionless system valid.
+    """
+    if len(dims) < 2:
+        return
+    vecs = (d._unit.decompose() for d in dims)  # noqa: SLF001
+    powers = [dict(zip(v.bases, v.powers, strict=True)) for v in vecs]
+    irreducible = list(dict.fromkeys(b for p in powers for b in p))
+    mat = np.array([[float(p.get(b, 0)) for b in irreducible] for p in powers])
+    kept: list[int] = []
+    for i, row in enumerate(mat):
+        coef = np.linalg.lstsq(mat[kept].T, row, rcond=None)[0]
+        if np.allclose(mat[kept].T @ coef, row):
+            used = zip(kept, coef, strict=True)
+            by = [repr(labels[j]) for j, c in used if not np.isclose(c, 0)]
+            msg = (
+                f"{labels[i]!r} has a dimension already implied by "
+                f"{', '.join(by) or 'no units'}: the base units of a unit system "
+                f"must be dimensionally independent."
+            )
+            raise ValueError(msg)
+        kept.append(i)
 
 
 def _exact_unit_strs(usys: "AbstractUnitSystem", /) -> list[str] | None:
@@ -128,19 +159,18 @@ class AbstractUnitSystem:
     >>> usys["velocity"]
     Unit("m / s")
 
-    This unit system defines energy:
+    The base units must be dimensionally independent, so a unit whose
+    dimension follows from the others is rejected. A velocity in ``km / s`` next
+    to ``kpc`` and ``Myr`` would disagree with the ``kpc / Myr`` they imply:
 
-    >>> usys = unitsystem("m", "s", "kg", "radian", "erg")
-    >>> usys["energy"]
-    Unit("erg")
+    >>> try:
+    ...     unitsystem("kpc", "Myr", "Msun", "radian", "km / s")
+    ... except ValueError as e:
+    ...     print(e)
+    'km / s' has a dimension already implied by 'kpc', 'Myr': the base units of
+    a unit system must be dimensionally independent.
 
-    This is useful for Galactic dynamics where lengths and times are usually
-    given in terms of ``kpc`` and ``Myr``, but velocities are often specified in
-    ``km/s``:
-
-    >>> usys = unitsystem("kpc", "Myr", "Msun", "radian", "km / s")
-    >>> usys["velocity"]
-    Unit("km / s")
+    >>> usys = unitsystem("kpc", "Myr", "Msun", "radian", "K")
 
     Unit systems can be hashed:
 
@@ -150,7 +180,7 @@ class AbstractUnitSystem:
     And iterated over:
 
     >>> [x for x in usys]
-    [Unit("rad"), Unit("kpc"), Unit("solMass"), Unit("km / s"), Unit("Myr")]
+    [Unit("kpc"), Unit("Myr"), Unit("solMass"), Unit("rad"), Unit("K")]
 
     With length equal to the number of base units
 
@@ -193,6 +223,7 @@ class AbstractUnitSystem:
         # This requires processing the type hints, not the dataclass fields
         # since those are made after the original class is defined.
         field_names, dims = parse_field_names_and_dimensions(cls)
+        check_independent(field_names, dims)
 
         # Validate *before* mutating the registry, so a rejected registration
         # leaves no partial entry behind.

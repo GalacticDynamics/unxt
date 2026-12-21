@@ -153,6 +153,10 @@ def unitsystem(*args: Any) -> AbstractUnitSystem:
     if reg_cls is not None:
         return reg_cls(*(unit_by_dim[d] for d in reg_cls._base_dimensions))  # noqa: SLF001
 
+    # Registered classes are already checked; a new one is checked here, before
+    # the units are sorted, so the error names the units as given.
+    base.check_independent(tuple(map(str, args)), dims)
+
     # Otherwise, create a new unit system. Sort the units by dimension name so
     # the field order -- and hence the class identity -- is deterministic and
     # independent of the argument order.
@@ -252,12 +256,20 @@ def unitsystem(usys: AbstractUnitSystem, *args: Any) -> AbstractUnitSystem:
 
     Examples
     --------
-    We can add a new unit definition to an existing unit system:
+    We can add a unit of a new dimension to an existing unit system:
 
     >>> from unxt.unitsystems import unitsystem
     >>> usys = unitsystem("galactic")
-    >>> unitsystem(usys, "km/s")
-    unitsystem(['rad', 'kpc', 'solMass', 'km / s', 'K', 'Myr'])
+    >>> unitsystem(usys, "mA")
+    unitsystem(['rad', 'mA', 'kpc', 'solMass', 'K', 'Myr'])
+
+    A unit whose dimension the system's units already imply is rejected:
+
+    >>> try:
+    ...     unitsystem(usys, "km/s")
+    ... except ValueError as e:
+    ...     print(e)
+    'km / s' has a dimension already implied by 'kpc', 'Myr': ...
 
     We can also override the base unit of an existing unit system. Replacing the
     length keeps the same dimensions, so it is recognized as the built-in
@@ -323,7 +335,10 @@ def unitsystem(
     # Use G for computing the missing units below:
     G = G * const_G
 
-    added = ()
+    # A given speed fixes the length or time solved from it, which then imply
+    # the speed, so the speed branches keep only the other units.
+    kept, added = tuple(tmp), ()
+    no_speed = tuple(u for u in tmp if dimension_of(u) != ud.speed)
     if ud.length in tmp.base_dimensions and ud.mass in tmp.base_dimensions:
         time = 1 / np.sqrt(G * tmp["mass"] / tmp["length"] ** 3)
         added = (time,)
@@ -333,20 +348,20 @@ def unitsystem(
     elif ud.length in tmp.base_dimensions and ud.speed in tmp.base_dimensions:
         time = tmp["length"] / tmp["velocity"]
         mass = tmp["velocity"] ** 2 / G * tmp["length"]
-        added = (time, mass)
+        kept, added = no_speed, (time, mass)
     elif ud.mass in tmp.base_dimensions and ud.time in tmp.base_dimensions:
         length = np.cbrt(G * tmp["mass"] * tmp["time"] ** 2)
         added = (length,)
     elif ud.mass in tmp.base_dimensions and ud.speed in tmp.base_dimensions:
         length = G * tmp["mass"] / tmp["velocity"] ** 2
         time = length / tmp["velocity"]
-        added = (length, time)
+        kept, added = no_speed, (length, time)
     elif ud.time in tmp.base_dimensions and ud.speed in tmp.base_dimensions:
         mass = 1 / G * tmp["velocity"] ** 3 * tmp["time"]
         length = G * mass / tmp["velocity"] ** 2
-        added = (mass, length)
+        kept, added = no_speed, (mass, length)
 
-    return unitsystem(*tmp, *added)
+    return unitsystem(*kept, *added)
 
 
 # ----

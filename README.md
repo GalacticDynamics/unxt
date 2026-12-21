@@ -144,7 +144,7 @@ Unit systems define consistent sets of base units for specific domains. `unxt` p
 unitsystem(['m', 'kg', 's', 'mol', 'A', 'K', 'cd', 'rad'])
 
 >>> u.unitsystem("cgs")  # CGS (centimeter-gram-second)
-unitsystem(['cm', 'g', 's', 'dyn', 'erg', 'Ba', 'P', 'St', 'rad'])
+unitsystem(['cm', 's', 'g', 'rad'])
 
 >>> u.unitsystem("galactic")  # galactic (astrophysics)
 unitsystem(['kpc', 'Myr', 'solMass', 'rad', 'K'])
