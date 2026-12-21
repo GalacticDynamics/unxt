@@ -97,3 +97,16 @@ def test_a_temperature_unit_round_trips_through_gala():
 def test_unxt_system_equal_to_galactic_maps_to_gala_galactic():
     usys = u.unitsystem("K", "kpc", "Myr", "Msun", "rad")
     assert convert(usys, gu.UnitSystem) is gu.galactic
+
+
+def test_cgs_labels_round_trip_through_gala():
+    """The cgs labels become gala's preferred units, and come back as labels."""
+    gala_cgs = convert(u.unitsystems.cgs, gu.UnitSystem)
+    assert gala_cgs["energy"] == apyu.erg
+    assert convert(gala_cgs, u.AbstractUnitSystem) == u.unitsystems.cgs
+
+
+def test_gala_to_unxt_keeps_only_exact_preferred_units_as_labels():
+    """A preferred unit becomes a label only if the base units compose it."""
+    usys = gu.UnitSystem(apyu.cm, apyu.s, apyu.g, apyu.rad, apyu.erg, apyu.km / apyu.s)
+    assert convert(usys, u.AbstractUnitSystem).derived == (apyu.erg,)

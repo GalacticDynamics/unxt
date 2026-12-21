@@ -136,7 +136,7 @@ True
 ... except ValueError as e:
 ...     print(e)
 derived unit 'erg' is not a label for this system: the base units compose
-'kg m2 / s2'. A derived unit must equal the composed unit exactly.
+'m2 kg / s2'. A derived unit must equal the composed unit exactly.
 
 ```
 

@@ -295,7 +295,9 @@ class AbstractUnitSystem:
             else:
                 try:
                     composed = self._compose(dim)
-                except (KeyError, UnitsError):
+                except KeyError:
+                    why = "it has no named dimension"
+                except UnitsError:
                     why = "the base units cannot compose it"
                 else:
                     if d == composed:

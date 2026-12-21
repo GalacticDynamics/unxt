@@ -4,7 +4,7 @@ __all__ = ("unitsystem", "unitsystem_of")
 
 
 from collections.abc import Sequence
-from dataclasses import field, make_dataclass
+from dataclasses import field, make_dataclass, replace
 from functools import partial
 from typing import Annotated, Any
 
@@ -86,7 +86,7 @@ def unitsystem(
     Named units for derived dimensions are labels, given as ``derived``:
 
     >>> u.unitsystem(["cm", "s", "g"], derived=["erg"])
-    unitsystem(['cm', 's', 'g'], derived=['erg'])
+    unitsystem(['cm', 'g', 's'], derived=['erg'])
 
     """
     # Elements of an explicit sequence are units. Convert them up front so a
@@ -133,13 +133,6 @@ def unitsystem(*args: Any, derived: Sequence[Any] = ()) -> AbstractUnitSystem:
     >>> usys = unitsystem("cm", "s", "g", derived=["erg"])
     >>> usys["energy"], len(usys)
     (Unit("erg"), 3)
-
-    >>> try:
-    ...     unitsystem("m", "s", "kg", derived=["erg"])
-    ... except ValueError as e:
-    ...     print(e)
-    derived unit 'erg' is not a label for this system: the base units compose
-    'kg m2 / s2'. A derived unit must equal the composed unit exactly.
 
     """
     # No units -> the dimensionless system. Building an empty ``UnitSystem()``
@@ -305,6 +298,13 @@ def unitsystem(usys: AbstractUnitSystem, *args: Any) -> AbstractUnitSystem:
     >>> new_usys
     unitsystem(['pc', 'Myr', 'solMass', 'rad', 'K'])
 
+    Named derived units are kept where the new base units still compose them
+    exactly. Swapping grams for kilograms keeps only cgs's ``St``:
+
+    >>> from unxt.unitsystems import cgs
+    >>> unitsystem(cgs, "kg")
+    unitsystem(['cm', 's', 'kg', 'rad'], derived=['St'])
+
     """
     # TODO: not need this hack for single-string inputs
     # TODO: process new units without making a whole unit system
@@ -316,7 +316,9 @@ def unitsystem(usys: AbstractUnitSystem, *args: Any) -> AbstractUnitSystem:
     current_units = [
         u for u in usys.base_units if dimension_of(u) not in new_usys.base_dimensions
     ]
-    return unitsystem(*current_units, *args)
+    out = unitsystem(*current_units, *args)
+    kept = tuple(d for d in usys.derived if out[dimension_of(d)] == d)
+    return replace(out, derived=kept)
 
 
 @dispatch

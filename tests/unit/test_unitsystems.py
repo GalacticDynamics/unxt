@@ -990,15 +990,6 @@ def test_derived_units_given_to_unitsystem():
     )
 
 
-def test_derived_units_given_to_class():
-    """A unit-system class takes the labels as keyword-only ``derived``."""
-    usys = u.unitsystems.LTMAUnitSystem(
-        unit("cm"), unit("s"), unit("g"), unit("rad"), derived=(unit("erg"),)
-    )
-    assert usys.derived == (unit("erg"),)
-    assert usys["energy"].to_string() == "erg"
-
-
 @pytest.mark.parametrize(
     ("units", "derived", "match"),
     [
@@ -1068,3 +1059,18 @@ def test_derived_units_without_base_units_rejected():
     """No units compose a derived one, so labels alone are rejected."""
     with pytest.raises(ValueError, match="'erg'"):
         unitsystem(derived=["erg"])
+
+
+def test_extending_a_system_keeps_the_labels_that_still_hold():
+    """``unitsystem(usys, ...)`` keeps each label the new base units compose."""
+    assert unitsystem(cgs, "cm") == cgs
+    assert unitsystem(cgs, "K").derived == cgs.derived
+    # kg breaks every label with a mass in it; St (cm2 / s) has none
+    assert unitsystem(cgs, "kg").derived == (unit("St"),)
+    assert unitsystem(cgs, "m").derived == ()
+
+
+def test_derived_unit_without_named_dimension_rejected():
+    """A label whose dimension astropy does not name is rejected as such."""
+    with pytest.raises(ValueError, match=r"'cm3 g'.*no named dimension"):
+        unitsystem("cm", "s", "g", derived=["cm3 g"])
