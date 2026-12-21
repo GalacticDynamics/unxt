@@ -1,5 +1,6 @@
 """Test the `unxt.unitsystems` module."""
 
+import copy
 import itertools
 import pickle
 import re
@@ -1074,3 +1075,20 @@ def test_derived_unit_without_named_dimension_rejected():
     """A label whose dimension astropy does not name is rejected as such."""
     with pytest.raises(ValueError, match=r"'cm3 g'.*no named dimension"):
         unitsystem("cm", "s", "g", derived=["cm3 g"])
+
+
+@pytest.mark.parametrize(
+    "usys",
+    [unitsystem("cm", "g", "s"), unitsystem("cm", "s", "g", derived=["erg"])],
+    ids=["plain", "labelled"],
+)
+def test_generated_unitsystem_copies(usys):
+    """A generated class copies, labels included."""
+    assert copy.copy(usys) == usys
+    assert copy.deepcopy(usys) == usys
+
+
+def test_derived_units_given_as_one_string_rejected():
+    """``derived`` is a sequence of units; a lone unit is a clear error."""
+    with pytest.raises(TypeError, match="sequence of units"):
+        unitsystem("cm", "s", "g", derived="erg")

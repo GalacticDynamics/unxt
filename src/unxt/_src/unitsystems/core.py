@@ -139,6 +139,9 @@ def unitsystem(*args: Any, derived: Sequence[Any] = ()) -> AbstractUnitSystem:
     # here would be a distinct, non-``dimensionless`` class that then answers
     # every derived-dimension lookup with a silent SI default. Mirror the empty
     # ``Sequence`` dispatch, which already returns the dimensionless singleton.
+    if isinstance(derived, str | AstropyUnitBase):
+        msg = f"derived must be a sequence of units, e.g. derived=[{derived!r}]"
+        raise TypeError(msg)
     derived = tuple(map(unit, derived))
     if not args:
         # Labels without units still go through validation, which rejects them.
@@ -195,7 +198,7 @@ def unitsystem(*args: Any, derived: Sequence[Any] = ()) -> AbstractUnitSystem:
 
     def _reduce_(self: AbstractUnitSystem) -> tuple:
         rebuild = partial(_call_unitsystem, derived=self.derived)
-        return (rebuild, self.base_units, None, None, None, None)
+        return (rebuild, self.base_units)
 
     # Make and register the dataclass class
     unitsystem_cls: type[AbstractUnitSystem] = make_dataclass(

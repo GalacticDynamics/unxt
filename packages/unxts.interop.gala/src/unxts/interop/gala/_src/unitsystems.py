@@ -74,9 +74,6 @@ def unitsystem(value: gala.units.UnitSystem, /) -> AbstractUnitSystem:
                 return out
     registry = value._registry.values()  # noqa: SLF001
     out = unitsystem(*value._core_units, *filter(_is_extra_base, registry))  # noqa: SLF001
-    # Other preferred units become named derived units where the base units
-    # compose them exactly: erg next to cm, s and g, but not km / s next to kpc
-    # and Myr.
     return replace(out, derived=tuple(x for x in registry if _is_label(out, x)))
 
 
