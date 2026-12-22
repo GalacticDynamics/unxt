@@ -160,12 +160,15 @@ def getstate_compat(self: "AbstractUnitSystem", /) -> list[Any]:
 def setstate_compat(self: "AbstractUnitSystem", state: list[Any], /) -> None:
     """Load a state from `getstate_compat`, or from before ``derived`` existed.
 
-    Each base unit goes to the field of its dimension, not its position: the
-    pickling class may have ordered the same dimensions differently.
+    A labelled generated system arrives already built by ``unitsystem``, so
+    only its labels are set: the loading class may order its fields
+    differently from the pickling one.
     """
-    n = len(_base_fields(self))
-    for v in state[:n]:
-        object.__setattr__(self, self._dimension_to_field[dimension_of(v)], v)
+    fs = _base_fields(self)
+    n = len(fs)
+    if not hasattr(self, "derived"):  # a bare instance, fields unset
+        for f, v in zip(fs, state[:n], strict=True):
+            object.__setattr__(self, f.name, v)
     object.__setattr__(self, "derived", state[n] if len(state) > n else ())
 
 

@@ -1140,6 +1140,33 @@ def test_unpickling_places_base_units_by_dimension(clean_unitsystems_registry):
     assert usys.derived == (apyu.cm / apyu.s,)
 
 
+def test_unpickling_keeps_fields_where_they_were(clean_unitsystems_registry):
+    """Fields load where they were, whatever their values' dimensions."""
+
+    @dataclass(frozen=True, slots=True)
+    class _NotedUnitSystem(AbstractUnitSystem):
+        length: Annotated[apyu.UnitBase, dimension("length")]
+        time: Annotated[apyu.UnitBase, dimension("time")]
+        note: str = "mine"
+
+    # copy and deepcopy reduce and set state as pickle does; a local class
+    # cannot be pickled.
+    for usys in (
+        _NotedUnitSystem(apyu.m, apyu.s),
+        _NotedUnitSystem(apyu.s, apyu.m),  # not checked at construction
+        _NotedUnitSystem(apyu.m, apyu.m),
+    ):
+        for out in (copy.copy(usys), copy.deepcopy(usys)):
+            assert (out.length, out.time, out.note) == (
+                usys.length,
+                usys.time,
+                usys.note,
+            )
+
+    swapped = type(cgs)(apyu.s, apyu.m, apyu.g, apyu.rad)
+    assert pickle.loads(pickle.dumps(swapped)) == swapped  # noqa: S301
+
+
 def test_generated_label_free_system_reduces_as_before():
     """A label-free generated system pickles in the form older unxt calls."""
     from unxt._src.unitsystems.core import _call_unitsystem  # noqa: PLC0415
