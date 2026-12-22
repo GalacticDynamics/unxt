@@ -1,6 +1,7 @@
 """Test the `unxt.unitsystems` module."""
 
 import copy
+import dataclasses
 import itertools
 import pickle
 import re
@@ -1162,6 +1163,16 @@ def test_unpickling_keeps_fields_where_they_were(clean_unitsystems_registry):
                 usys.time,
                 usys.note,
             )
+
+    # Without slots, a redeclared ``derived`` default is a class attribute.
+    @dataclass(frozen=True)
+    class _AreaUnitSystem(AbstractUnitSystem):
+        length: Annotated[apyu.UnitBase, dimension("length")]
+        derived: tuple = dataclasses.field(default=(apyu.cm**2,), kw_only=True)
+
+    usys = _AreaUnitSystem(apyu.cm)
+    for out in (copy.copy(usys), copy.deepcopy(usys)):
+        assert (out.length, out.derived) == (apyu.cm, (apyu.cm**2,))
 
     swapped = type(cgs)(apyu.s, apyu.m, apyu.g, apyu.rad)
     assert pickle.loads(pickle.dumps(swapped)) == swapped  # noqa: S301

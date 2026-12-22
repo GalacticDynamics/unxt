@@ -166,7 +166,9 @@ def setstate_compat(self: "AbstractUnitSystem", state: list[Any], /) -> None:
     """
     fs = _base_fields(self)
     n = len(fs)
-    if not hasattr(self, "derived"):  # a bare instance, fields unset
+    try:  # The base slot: a subclass's class attribute cannot shadow it.
+        AbstractUnitSystem.__dict__["derived"].__get__(self)
+    except AttributeError:  # a bare instance, fields unset
         for f, v in zip(fs, state[:n], strict=True):
             object.__setattr__(self, f.name, v)
     object.__setattr__(self, "derived", state[n] if len(state) > n else ())
