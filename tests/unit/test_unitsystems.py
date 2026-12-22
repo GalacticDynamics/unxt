@@ -401,7 +401,7 @@ def test_units_of_distinct_unknown_dimensions():
     for spelling in ("pix", "Mpix", "2 pix"):
         assert parse_dimlike_name(unit(spelling)) == "unknown_pix"
     # Powers that differ only in their punctuation stay apart.
-    assert len(unitsystem("pix(3/2)", "pix(1/5)", "pix(-3/2)")) == 3
+    assert len(unitsystem("pix(3/2) ct(1/10)", "pix(1/5) ct(1/10)")) == 2
 
 
 @pytest.mark.parametrize("esu_or_emu", ["Fr", "statA", "abC", "Bi"])
