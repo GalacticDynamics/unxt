@@ -1119,6 +1119,27 @@ def test_subclass_keeps_its_own_setstate(clean_unitsystems_registry):
     assert _AmountUnitSystem.__setstate__ is own
 
 
+def test_unpickling_places_base_units_by_dimension(clean_unitsystems_registry):
+    """A labelled pickle loads right where another class owns its dimensions."""
+    data = pickle.dumps(unitsystem("cm", "s", "cd", derived=["cm / s"]))
+    clean_unitsystems_registry.clear()
+
+    @dataclass(frozen=True, slots=True)
+    class _TLIUnitSystem(AbstractUnitSystem):
+        time: Annotated[apyu.UnitBase, dimension("time")]
+        length: Annotated[apyu.UnitBase, dimension("length")]
+        luminous_intensity: Annotated[apyu.UnitBase, dimension("luminous intensity")]
+
+    usys = pickle.loads(data)  # noqa: S301
+    assert type(usys) is _TLIUnitSystem
+    assert (usys.time, usys.length, usys.luminous_intensity) == (
+        apyu.s,
+        apyu.cm,
+        apyu.cd,
+    )
+    assert usys.derived == (apyu.cm / apyu.s,)
+
+
 def test_generated_label_free_system_reduces_as_before():
     """A label-free generated system pickles in the form older unxt calls."""
     from unxt._src.unitsystems.core import _call_unitsystem  # noqa: PLC0415
