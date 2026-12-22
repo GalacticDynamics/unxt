@@ -145,10 +145,12 @@ def _base_fields(usys: "AbstractUnitSystem", /) -> list[Any]:
 
 
 def _sorted_labels(labels: Any, /) -> tuple[AbstractUnit, ...]:
-    """Sort labels by dimension, so neither their order nor spelling matters.
+    """Sort labels by dimension, so their order changes neither ``==`` nor `hash`.
 
     The key is the dimension in SI base units: a system has one label per
-    dimension, and ``erg`` and ``cm2 g / s2`` sort to the same place.
+    dimension, and ``erg`` and ``cm2 g / s2`` sort to the same place, so
+    spelling does not change ``==``. It still changes `hash`, which follows
+    astropy's unit hash, as it does for base units.
     """
 
     def key(d: AbstractUnit) -> tuple[tuple[str, Any], ...]:
@@ -365,7 +367,7 @@ class AbstractUnitSystem:
             )
             raise ValueError(msg)
 
-        # Sorted, so label order and spelling change neither ``==`` nor `hash`.
+        # Sorted by dimension (see `_sorted_labels`).
         object.__setattr__(self, "derived", _sorted_labels(self.derived))
 
     # ===============================================================
