@@ -981,7 +981,7 @@ def test_derived_unit_falls_back_to_composition():
 def test_derived_units_given_to_unitsystem():
     """``unitsystem`` takes the labels as ``derived``, units or strings."""
     usys = unitsystem("cm", "s", "g", derived=["erg", apyu.dyn])
-    assert usys.derived == (unit("erg"), unit("dyn"))
+    assert usys.derived == (unit("dyn"), unit("erg"))
     assert usys["energy"].to_string() == "erg"
     assert usys["force"].to_string() == "dyn"
     assert unitsystem(["cm", "s", "g"], derived=["erg"]) == unitsystem(
@@ -1001,7 +1001,7 @@ def test_derived_units_given_to_unitsystem():
         # a base dimension already has its unit
         (("cm", "s", "g", "rad"), ["cm"], "'cm'"),
         # one label per dimension
-        (("cm", "s", "g", "rad"), ["erg", "cm2 g / s2"], "'cm2 g / s2'"),
+        (("cm", "s", "g", "rad"), ["erg", "cm2 g / s2"], "already has a unit"),
         # astropy names no dimension for cm3 g
         (("cm", "s", "g", "rad"), ["cm3 g"], r"'cm3 g'.*no named dimension"),
         # no units compose any label
@@ -1020,6 +1020,15 @@ def test_derived_units_set_equality_and_hash():
     assert cgs != plain
     assert hash(cgs) != hash(plain)
     assert cgs == unitsystem("cm", "s", "g", "rad", derived=cgs.derived)
+
+
+def test_derived_units_order_does_not_matter():
+    """Labels are sorted, so their order changes neither ``==`` nor `hash`."""
+    a = unitsystem("cm", "s", "g", derived=["erg", "dyn"])
+    b = unitsystem("cm", "s", "g", derived=["dyn", "erg"])
+    assert a == b
+    assert hash(a) == hash(b)
+    assert repr(a) == "unitsystem(['cm', 'g', 's'], derived=['dyn', 'erg'])"
 
 
 def test_derived_units_do_not_share_a_jit_trace():
@@ -1041,7 +1050,7 @@ def test_derived_units_do_not_share_a_jit_trace():
 def test_derived_units_repr_round_trips():
     """``repr`` shows the labels and rebuilds the system."""
     assert repr(cgs) == (
-        "unitsystem(['cm', 's', 'g', 'rad'], derived=['dyn', 'erg', 'Ba', 'P', 'St'])"
+        "unitsystem(['cm', 's', 'g', 'rad'], derived=['Ba', 'P', 'St', 'dyn', 'erg'])"
     )
     assert eval(repr(cgs), {"unitsystem": unitsystem}) == cgs  # noqa: S307
 
