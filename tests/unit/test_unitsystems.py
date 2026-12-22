@@ -1031,6 +1031,21 @@ def test_derived_units_order_does_not_matter():
     assert repr(a) == "unitsystem(['cm', 'g', 's'], derived=['dyn', 'erg'])"
 
 
+def test_derived_units_sort_by_dimension_not_spelling():
+    """Equal labels spelled differently keep the same place in the order."""
+    a = unitsystem("cm", "s", "g", derived=["erg", "dyn"])
+    b = unitsystem("cm", "s", "g", derived=["cm2 g / s2", "dyn"])
+    assert a == b
+
+
+def test_unpickled_labels_are_sorted():
+    """A pickle state with labels out of order loads equal to the sorted system."""
+    usys = type(cgs).__new__(type(cgs))
+    usys.__setstate__([*cgs.base_units, tuple(reversed(cgs.derived))])
+    assert usys == cgs
+    assert hash(usys) == hash(cgs)
+
+
 def test_derived_units_do_not_share_a_jit_trace():
     """Under `jax.jit` a label-only difference retraces."""
     import jax  # noqa: PLC0415
@@ -1050,7 +1065,7 @@ def test_derived_units_do_not_share_a_jit_trace():
 def test_derived_units_repr_round_trips():
     """``repr`` shows the labels and rebuilds the system."""
     assert repr(cgs) == (
-        "unitsystem(['cm', 's', 'g', 'rad'], derived=['Ba', 'P', 'St', 'dyn', 'erg'])"
+        "unitsystem(['cm', 's', 'g', 'rad'], derived=['Ba', 'P', 'dyn', 'erg', 'St'])"
     )
     assert eval(repr(cgs), {"unitsystem": unitsystem}) == cgs  # noqa: S307
 

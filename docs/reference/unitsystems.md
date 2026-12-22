@@ -20,7 +20,7 @@ unitsystem(['m', 'kg', 's', 'mol', 'A', 'K', 'cd', 'rad'])
 ```{code-block} python
 >>> from unxt.unitsystems import cgs
 >>> cgs
-unitsystem(['cm', 's', 'g', 'rad'], derived=['Ba', 'P', 'St', 'dyn', 'erg'])
+unitsystem(['cm', 's', 'g', 'rad'], derived=['Ba', 'P', 'dyn', 'erg', 'St'])
 ```
 
 ```{code-block} python
@@ -79,7 +79,7 @@ Natural unit systems are _numeric_ only: they do not add equivalencies between d
 unitsystem(['m', 'kg', 's', 'mol', 'A', 'K', 'cd', 'rad'])
 
 >>> unitsystem("cgs")
-unitsystem(['cm', 's', 'g', 'rad'], derived=['Ba', 'P', 'St', 'dyn', 'erg'])
+unitsystem(['cm', 's', 'g', 'rad'], derived=['Ba', 'P', 'dyn', 'erg', 'St'])
 
 >>> unitsystem("galactic")
 unitsystem(['kpc', 'Myr', 'solMass', 'rad', 'K'])
@@ -120,7 +120,7 @@ False
 
 ```
 
-**With named derived units.** `derived` gives units for derived dimensions, such as `erg` for energy in `cgs`. They are labels, not base units: they do not change `base_units`, `len` or the class, and each must equal the unit the base units compose, so `erg` fits cm, s and g but not m, s and kg. The labels are kept sorted by name, so the order you give them in does not matter. Two systems that differ only in their labels compare unequal, so `jax.jit` traces them separately.
+**With named derived units.** `derived` gives units for derived dimensions, such as `erg` for energy in `cgs`. They are labels, not base units: they do not change `base_units`, `len` or the class, and each must equal the unit the base units compose, so `erg` fits cm, s and g but not m, s and kg. The labels are kept sorted by dimension, so the order you give them in does not matter. Two systems that differ only in their labels compare unequal, so `jax.jit` traces them separately.
 
 ```{code-block} python
 

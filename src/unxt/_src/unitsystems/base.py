@@ -144,6 +144,20 @@ def _base_fields(usys: "AbstractUnitSystem", /) -> list[Any]:
     return [f for f in fields(usys) if f.name != "derived"]
 
 
+def _sorted_labels(labels: Any, /) -> tuple[AbstractUnit, ...]:
+    """Sort labels by dimension, so neither their order nor spelling matters.
+
+    The key is the dimension in SI base units: a system has one label per
+    dimension, and ``erg`` and ``cm2 g / s2`` sort to the same place.
+    """
+
+    def key(d: AbstractUnit) -> tuple[tuple[str, Any], ...]:
+        si = d.decompose()
+        return tuple(sorted(zip((b.name for b in si.bases), si.powers, strict=True)))
+
+    return tuple(sorted(labels, key=key))
+
+
 def getstate_compat(self: "AbstractUnitSystem", /) -> list[Any]:
     """Pickle the fields as older unxt did, then ``derived`` if there are labels.
 
@@ -165,13 +179,14 @@ def setstate_compat(self: "AbstractUnitSystem", state: Any, /) -> None:
     orders its fields differently, so only its labels, the last item, are set.
     """
     if isinstance(state, tuple):
-        object.__setattr__(self, "derived", state[-1])
+        object.__setattr__(self, "derived", _sorted_labels(state[-1]))
         return
     fs = _base_fields(self)
     n = len(fs)
     for f, v in zip(fs, state[:n], strict=True):
         object.__setattr__(self, f.name, v)
-    object.__setattr__(self, "derived", state[n] if len(state) > n else ())
+    labels = state[n] if len(state) > n else ()
+    object.__setattr__(self, "derived", _sorted_labels(labels))
 
 
 # Register AbstractUnitSystem as a static PyTree node
@@ -239,8 +254,8 @@ class AbstractUnitSystem:
     """
 
     #: Named units for derived dimensions (labels, see above), stored as a
-    #: tuple sorted by name. Part of ``==`` and `hash`, so a label-only difference
-    #: retraces under `jax.jit`.
+    #: tuple sorted by dimension. Part of ``==`` and `hash`, so a label-only
+    #: difference retraces under `jax.jit`.
     derived: Sequence[AbstractUnit] = field(default=(), kw_only=True)
 
     # ===============================================================
@@ -328,11 +343,7 @@ class AbstractUnitSystem:
         _UNITSYSTEMS_REGISTRY[dims] = cls
 
     def __post_init__(self) -> None:
-        # A sorted tuple, so the system stays hashable and label order does
-        # not change ``==`` or `hash`.
-        labels = tuple(sorted(self.derived, key=lambda d: d.to_string()))
-        object.__setattr__(self, "derived", labels)
-
+        object.__setattr__(self, "derived", tuple(self.derived))
         dims = [dimension_of(d) for d in self.derived]
         for i, (d, dim) in enumerate(zip(self.derived, dims, strict=True)):
             if dim in self._dimension_to_field or dim in dims[:i]:
@@ -353,6 +364,9 @@ class AbstractUnitSystem:
                 f"{why}. A derived unit must equal the composed unit exactly."
             )
             raise ValueError(msg)
+
+        # Sorted, so label order and spelling change neither ``==`` nor `hash`.
+        object.__setattr__(self, "derived", _sorted_labels(self.derived))
 
     # ===============================================================
     # USys API
@@ -397,7 +411,7 @@ class AbstractUnitSystem:
         # ``electrical_current`` but ``SIUnitSystem`` names the field
         # ``electric_current``). The mapping is built once at class creation, so
         # this is O(1) for base dimensions and costs a single failed dict lookup
-        # -- no scan, no exception -- for the derived-dimension path below.
+        # for the derived-dimension path below, which then scans the labels.
         name = self._dimension_to_field.get(key)
         if name is not None:
             return getattr(self, name)
