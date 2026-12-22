@@ -27,7 +27,7 @@ unitsystem(['kpc', 'Myr', 'solMass', 'rad', 'K'])
 
 ```
 
-gala's `galactic` and `solarsystem` become `unxt`'s unit systems of the same name, so the result also has `unxt`'s temperature unit, K. gala unit systems carry no name, so a system is matched with gala's `==`, which compares all its units. A copy of `galactic`, or a system built by hand with all its units including its preferred `km / s`, counts as `galactic`. gala's `solarsystem` has no units beyond its base units, so any gala system equal to it, such as `UnitSystem(AU, yr, Msun, rad)`, counts as `solarsystem`. Any other gala unit system keeps its base units, plus any unit it has of K, A, cd or mol, such as a temperature.
+gala's `galactic` and `solarsystem` become `unxt`'s unit systems of the same name, so the result also has `unxt`'s temperature unit, K. gala unit systems carry no name, so a system is matched with gala's `==`, which compares all its units. A copy of `galactic`, or a system built by hand with all its units including its preferred `km / s`, counts as `galactic`. gala's `solarsystem` has no units beyond its base units, so any gala system equal to it, such as `UnitSystem(AU, yr, Msun, rad)`, counts as `solarsystem`. Any other gala unit system keeps its base units, plus any unit it has of K, A, cd or mol, such as a temperature. A preferred unit that the base units compose exactly, such as `pc / Myr` next to pc and Myr, becomes one of the system's named derived units.
 
 Because the conversions are registered with `plum`, you can equivalently use `plum.convert` with the target type:
 
@@ -67,7 +67,7 @@ True
 
 :::{warning}
 
-Other gala unit systems lose any **preferred units** for derived dimensions on a round trip. A `gala.units.UnitSystem` can register a preferred unit for a _derived_ dimension alongside its base units, such as `km / s` for speeds:
+Other gala unit systems can lose **preferred units** for derived dimensions on a round trip. A `gala.units.UnitSystem` can register a preferred unit for a _derived_ dimension alongside its base units, such as `km / s` for speeds:
 
 ```{code-block} python
 
@@ -80,7 +80,7 @@ Unit("pc / Myr")
 
 ```
 
-The conversion to `unxt` keeps only a system's base units, plus any unit of K, A, cd or mol, and `unxt` composes the rest. The preference is dropped on the way in and cannot be reconstructed on the way back. If you need the original object, keep a reference to it.
+A `unxt` unit system only names a derived unit that equals the one its base units compose, so the conversion to `unxt` drops `km / s` here and `unxt` composes `pc / Myr` instead. The preference cannot be reconstructed on the way back. If you need the original object, keep a reference to it.
 
 :::
 
