@@ -238,9 +238,10 @@ class AbstractUnitSystem:
 
     """
 
-    #: Named units for derived dimensions (labels, see above). Part of ``==``
-    #: and `hash`, so a label-only difference retraces under `jax.jit`.
-    derived: tuple[AbstractUnit, ...] = field(default=(), kw_only=True)
+    #: Named units for derived dimensions (labels, see above), stored as a
+    #: tuple. Part of ``==`` and `hash`, so a label-only difference
+    #: retraces under `jax.jit`.
+    derived: Sequence[AbstractUnit] = field(default=(), kw_only=True)
 
     # ===============================================================
     # Class-level
@@ -327,6 +328,9 @@ class AbstractUnitSystem:
         _UNITSYSTEMS_REGISTRY[dims] = cls
 
     def __post_init__(self) -> None:
+        # A tuple, so the system stays hashable.
+        object.__setattr__(self, "derived", tuple(self.derived))
+
         dims = [dimension_of(d) for d in self.derived]
         for i, (d, dim) in enumerate(zip(self.derived, dims, strict=True)):
             if dim in self._dimension_to_field or dim in dims[:i]:

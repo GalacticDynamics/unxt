@@ -1084,6 +1084,22 @@ def test_derived_units_given_as_one_string_rejected():
         unitsystem("cm", "s", "g", derived="erg")
 
 
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda: type(cgs)(*cgs.base_units, derived=list(cgs.derived)),
+        lambda: replace(cgs, derived=list(cgs.derived)),
+    ],
+    ids=["class", "replace"],
+)
+def test_derived_units_stored_as_a_tuple(build):
+    """A class or ``replace`` given a list of labels stores a tuple."""
+    usys = build()
+    assert type(usys.derived) is tuple
+    assert usys == cgs
+    assert hash(usys) == hash(cgs)
+
+
 @pytest.mark.parametrize("usys", [galactic, cgs, si, dimensionless], ids=str)
 def test_pickle_from_before_derived_loads(usys):
     """A built-in system pickled before ``derived`` existed loads unchanged.
