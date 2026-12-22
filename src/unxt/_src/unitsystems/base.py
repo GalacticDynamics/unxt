@@ -144,7 +144,7 @@ def setstate_compat(self: "AbstractUnitSystem", state: list[Any], /) -> None:
 
     A frozen slots dataclass pickles its fields as a list. ``derived`` comes
     first, so in a list from before it existed every unit would land one field
-    over. The built-in classes set this as their ``__setstate__``.
+    over. Every subclass gets this as its ``__setstate__``.
     """
     fs = fields(self)
     if len(state) == len(fs) - 1:
@@ -237,6 +237,10 @@ class AbstractUnitSystem:
     _base_field_names: ClassVar[tuple[str, ...]]
 
     def __init_subclass__(cls) -> None:
+        # Set before ``@dataclass(slots=True)`` rebuilds the class, which then
+        # keeps it rather than generating its own.
+        cls.__setstate__ = setstate_compat
+
         # In Python 3.14+, annotations are stored via __annotate_func__ (PEP
         # 749) rather than __annotations__. make_dataclass(slots=True) triggers
         # __init_subclass__ via types.new_class() *before* cls.__annotate__ is

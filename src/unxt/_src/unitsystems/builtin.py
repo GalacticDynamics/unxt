@@ -15,7 +15,7 @@ import wadler_lindig as wl
 from astropy.units import UnitBase as AstropyUnitBase, dimensionless_unscaled
 
 from . import builtin_dimensions as ud
-from .base import AbstractUnitSystem, setstate_compat
+from .base import AbstractUnitSystem
 
 Unit: TypeAlias = AstropyUnitBase
 
@@ -38,8 +38,6 @@ class DimensionlessUnitSystem(AbstractUnitSystem):
     True
 
     """
-
-    __setstate__ = setstate_compat
 
     #: The dimensionless unit.
     dimensionless: Annotated[Unit, ud.dimensionless] = dimensionless_unscaled
@@ -67,8 +65,6 @@ dimensionless = DimensionlessUnitSystem()
 @dataclass(frozen=True, slots=True, repr=False)
 class LTMAUnitSystem(AbstractUnitSystem):
     """Length, time, mass, angle unit system."""
-
-    __setstate__ = setstate_compat
 
     #: Units for the length dimension.
     length: Annotated[Unit, ud.length]
@@ -102,8 +98,6 @@ class LengthTimeMassAngleTemperatureUnitSystem(AbstractUnitSystem):
 
     """
 
-    __setstate__ = setstate_compat
-
     #: Units for the length dimension.
     length: Annotated[Unit, ud.length]
 
@@ -131,8 +125,6 @@ class LengthMassTimeTemperatureUnitSystem(AbstractUnitSystem):
     ``planck`` realization from `unxt.unitsystems`.
     """
 
-    __setstate__ = setstate_compat
-
     #: Units for the length dimension.
     length: Annotated[Unit, ud.length]
 
@@ -156,8 +148,6 @@ class LengthMassTimeElectricalChargeUnitSystem(AbstractUnitSystem):
     the alphabetical order a novel unit system would sort into. Prefer the
     ``atomic`` realization from `unxt.unitsystems`.
     """
-
-    __setstate__ = setstate_compat
 
     #: Units for the length dimension.
     length: Annotated[Unit, ud.length]
@@ -199,8 +189,6 @@ class SIUnitSystem(AbstractUnitSystem):
     unitsystem(['m', 'kg', 's', 'mol', 'A', 'K', 'cd', 'rad'])
 
     """
-
-    __setstate__ = setstate_compat
 
     # Base SI dimensions
     #: Units for the length dimension.
