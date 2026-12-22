@@ -5,7 +5,6 @@ __all__ = ("unitsystem", "unitsystem_of")
 
 from collections.abc import Sequence
 from dataclasses import field, make_dataclass, replace
-from functools import partial
 from typing import Annotated, Any
 
 import equinox as eqx
@@ -20,7 +19,7 @@ from astropy.units import UnitBase as AstropyUnitBase
 from plum import dispatch
 
 from . import base, builtin_dimensions as ud
-from .base import AbstractUnitSystem
+from .base import AbstractUnitSystem, getstate_compat
 from .builtin import DimensionlessUnitSystem, dimensionless
 from .flags import (
     AbstractUSysFlag,
@@ -197,10 +196,11 @@ def unitsystem(*args: Any, derived: Sequence[Any] = ()) -> AbstractUnitSystem:
     ]
 
     def _reduce_(self: AbstractUnitSystem) -> tuple:
-        # Without labels, the form older unxt can call.
+        # The form older unxt can call; labels ride in the state, which older
+        # unxt ignores past its own fields.
         if not self.derived:
             return (_call_unitsystem, self.base_units)
-        return (partial(_call_unitsystem, derived=self.derived), self.base_units)
+        return (_call_unitsystem, self.base_units, getstate_compat(self))
 
     # Make and register the dataclass class
     unitsystem_cls: type[AbstractUnitSystem] = make_dataclass(
@@ -531,8 +531,8 @@ def unitsystem(flag: type[AtomicUSysFlag], /, *args: Any) -> AbstractUnitSystem:
 # ----
 
 
-def _call_unitsystem(*args: Any, derived: Sequence[Any] = ()) -> AbstractUnitSystem:
-    return unitsystem(*args, derived=derived)
+def _call_unitsystem(*args: Any) -> AbstractUnitSystem:
+    return unitsystem(*args)
 
 
 # ===================================================================
