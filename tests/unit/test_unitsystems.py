@@ -1120,16 +1120,19 @@ def test_subclass_keeps_its_own_setstate(clean_unitsystems_registry):
     assert _AmountUnitSystem.__setstate__ is own
 
 
-def test_unpickling_places_base_units_by_dimension(clean_unitsystems_registry):
+@pytest.mark.parametrize("slots", [True, False])
+def test_unpickling_places_base_units_by_dimension(clean_unitsystems_registry, slots):
     """A labelled pickle loads right where another class owns its dimensions."""
     data = pickle.dumps(unitsystem("cm", "s", "cd", derived=["cm / s"]))
     clean_unitsystems_registry.clear()
 
-    @dataclass(frozen=True, slots=True)
+    @dataclass(frozen=True, slots=slots)
     class _TLIUnitSystem(AbstractUnitSystem):
         time: Annotated[apyu.UnitBase, dimension("time")]
         length: Annotated[apyu.UnitBase, dimension("length")]
         luminous_intensity: Annotated[apyu.UnitBase, dimension("luminous intensity")]
+        note: str = "mine"
+        derived: tuple = dataclasses.field(default=(), kw_only=True)
 
     usys = pickle.loads(data)  # noqa: S301
     assert type(usys) is _TLIUnitSystem
@@ -1194,7 +1197,7 @@ def test_generated_labelled_system_reduces_to_what_older_unxt_calls():
     assert usys.__reduce__() == (
         _call_unitsystem,
         usys.base_units,
-        [*usys.base_units, usys.derived],
+        (*usys.base_units, usys.derived),
     )
 
 

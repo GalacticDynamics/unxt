@@ -157,20 +157,20 @@ def getstate_compat(self: "AbstractUnitSystem", /) -> list[Any]:
     return [*state, self.derived] if self.derived else state
 
 
-def setstate_compat(self: "AbstractUnitSystem", state: list[Any], /) -> None:
+def setstate_compat(self: "AbstractUnitSystem", state: Any, /) -> None:
     """Load a state from `getstate_compat`, or from before ``derived`` existed.
 
-    A labelled generated system arrives already built by ``unitsystem``, so
-    only its labels are set: the loading class may order its fields
-    differently from the pickling one.
+    A tuple comes from a labelled generated system's ``__reduce__``. The
+    instance is then already built by ``unitsystem``, maybe as a class that
+    orders its fields differently, so only its labels, the last item, are set.
     """
+    if isinstance(state, tuple):
+        object.__setattr__(self, "derived", state[-1])
+        return
     fs = _base_fields(self)
     n = len(fs)
-    try:  # The base slot: a subclass's class attribute cannot shadow it.
-        AbstractUnitSystem.__dict__["derived"].__get__(self)
-    except AttributeError:  # a bare instance, fields unset
-        for f, v in zip(fs, state[:n], strict=True):
-            object.__setattr__(self, f.name, v)
+    for f, v in zip(fs, state[:n], strict=True):
+        object.__setattr__(self, f.name, v)
     object.__setattr__(self, "derived", state[n] if len(state) > n else ())
 
 

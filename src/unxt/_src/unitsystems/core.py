@@ -197,10 +197,11 @@ def unitsystem(*args: Any, derived: Sequence[Any] = ()) -> AbstractUnitSystem:
 
     def _reduce_(self: AbstractUnitSystem) -> tuple:
         # The form older unxt can call; labels ride in the state, which older
-        # unxt ignores past its own fields.
+        # unxt ignores past its own fields. A tuple tells `setstate_compat`
+        # that the instance is already built.
         if not self.derived:
             return (_call_unitsystem, self.base_units)
-        return (_call_unitsystem, self.base_units, getstate_compat(self))
+        return (_call_unitsystem, self.base_units, tuple(getstate_compat(self)))
 
     # Make and register the dataclass class
     unitsystem_cls: type[AbstractUnitSystem] = make_dataclass(
