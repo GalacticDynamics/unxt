@@ -391,6 +391,26 @@ def test_distinct_slotted_class_cannot_overwrite_registration():
     assert us_base.registered_unitsystem(dims) is LengthTime
 
 
+def test_units_of_distinct_unknown_dimensions():
+    """Two units that astropy both calls ``unknown`` still get one field each."""
+    usys = unitsystem("kpc", "pix", "ct")
+    assert usys.base_units == (unit("kpc"), unit("ct"), unit("pix"))
+    assert usys[u.dimension_of(unit("pix"))] == unit("pix")
+    assert unitsystem("ct", "kpc", "pix") == usys
+    # The name follows the dimension, not how its unit is spelled.
+    for spelling in ("pix", "Mpix", "2 pix"):
+        assert parse_dimlike_name(unit(spelling)) == "unknown_pix"
+    # Powers that differ only in their punctuation stay apart.
+    assert len(unitsystem("pix(3/2) ct(1/10)", "pix(1/5) ct(1/10)")) == 2
+
+
+@pytest.mark.parametrize("esu_or_emu", ["Fr", "statA", "abC", "Bi"])
+def test_units_of_esu_and_emu_dimensions(esu_or_emu):
+    """A unit of an ESU or EMU dimension, whose astropy name has parentheses."""
+    usys = unitsystem("kpc", esu_or_emu)
+    assert usys[u.dimension_of(unit(esu_or_emu))] == unit(esu_or_emu)
+
+
 def test_parse_dimlike_name_is_deterministic_for_multialias_dimensions():
     """A dimension with several physical-type aliases resolves to a stable name.
 
