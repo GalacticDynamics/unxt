@@ -27,7 +27,7 @@ unitsystem(['kpc', 'Myr', 'solMass', 'rad', 'K'])
 
 ```
 
-gala's `galactic` and `solarsystem` become `unxt`'s unit systems of the same name, so the result also has `unxt`'s temperature unit, K. gala unit systems carry no name, so a system is matched with gala's `==`, which compares all its units. A copy of `galactic`, or a system built by hand with all its units including its preferred `km / s`, counts as `galactic`. gala's `solarsystem` has no units beyond its base units, so any gala system equal to it, such as `UnitSystem(AU, yr, Msun, rad)`, counts as `solarsystem`. Any other gala unit system keeps its base units, plus any unit it has of K, A, cd or mol, such as a temperature. A preferred unit that the base units compose exactly, such as `pc / Myr` next to pc and Myr, becomes one of the system's named derived units.
+gala's `galactic` and `solarsystem` become `unxt`'s unit systems of the same name, so the result also has `unxt`'s temperature unit, K. gala unit systems carry no name, so a system is matched with gala's `==`, which compares all its units. A copy of `galactic`, or a system built by hand with all its units including its preferred `km / s`, counts as `galactic`. gala's `solarsystem` has no units beyond its base units, so any gala system equal to it, such as `UnitSystem(AU, yr, Msun, rad)`, counts as `solarsystem`. Any other gala unit system keeps its base units, plus any unit it has of K, A, cd or mol, such as a temperature. A preferred unit of a named dimension that the base units compose exactly, such as `pc / Myr` next to pc and Myr, becomes one of the system's named derived units.
 
 Because the conversions are registered with `plum`, you can equivalently use `plum.convert` with the target type:
 
