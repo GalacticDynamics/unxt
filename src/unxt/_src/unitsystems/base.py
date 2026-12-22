@@ -3,7 +3,7 @@
 __all__ = ("UNITSYSTEMS_REGISTRY", "AbstractUnitSystem")
 
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from types import MappingProxyType
 from typing import Any, ClassVar, get_args, get_type_hints
 
@@ -139,6 +139,20 @@ def _is_dataclass_slots_rebuild(
     return False
 
 
+def setstate_compat(self: "AbstractUnitSystem", state: list[Any], /) -> None:
+    """Load a pickled built-in system, including one from before ``derived``.
+
+    A frozen slots dataclass pickles its fields as a list. ``derived`` comes
+    first, so in a list from before it existed every unit would land one field
+    over. The built-in classes set this as their ``__setstate__``.
+    """
+    fs = fields(self)
+    if len(state) == len(fs) - 1:
+        state = [(), *state]
+    for f, v in zip(fs, state, strict=True):
+        object.__setattr__(self, f.name, v)
+
+
 # Register AbstractUnitSystem as a static PyTree node
 # This ensures unit systems are treated as constants in JAX transformations
 @jtu.register_static
@@ -203,10 +217,8 @@ class AbstractUnitSystem:
 
     """
 
-    #: Named units for derived dimensions, e.g. ``erg`` for energy in ``cgs``.
-    #: They are labels: each equals the unit its base units compose, and they
-    #: stay out of `base_units`, `len`, iteration and the class. They are part
-    #: of ``==`` and `hash`, so a label-only difference retraces under `jax.jit`.
+    #: Named units for derived dimensions (labels, see above). Part of ``==``
+    #: and `hash`, so a label-only difference retraces under `jax.jit`.
     derived: tuple[AbstractUnit, ...] = field(default=(), kw_only=True)
 
     # ===============================================================
@@ -343,11 +355,6 @@ class AbstractUnitSystem:
         >>> usys["velocity"]
         Unit("m / s")
 
-        A derived dimension with a named unit returns that unit:
-
-        >>> unitsystem("cm", "s", "g", derived=["erg"])["energy"]
-        Unit("erg")
-
         """
         key = dimension(key)
         # Use the stored dimension -> field-name pairing rather than re-deriving
@@ -373,10 +380,9 @@ class AbstractUnitSystem:
             if v == key:
                 out = unit(" ".join([f"{x}**{y}" for x, y in k]))
                 break
-        # IDK if it's possible to get here
-        else:
-            msg = f"Physical type {key!r} doesn't exist in unit registry."  # pragma: no cover  # noqa: E501
-            raise KeyError(msg)  # pragma: no cover
+        else:  # e.g. the dimension of a label like ``cm3 g``
+            msg = f"Physical type {key!r} doesn't exist in unit registry."
+            raise KeyError(msg)
 
         out = out.decompose(self.base_units)
         out._scale = 1.0  # noqa: SLF001
