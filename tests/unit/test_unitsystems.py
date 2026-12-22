@@ -165,11 +165,11 @@ def test_natural_shape_construction_preserves_conventional_order() -> None:
 
 def test_compare() -> None:
     """Test the `unxt.AbstractUnitSystem.compare` method."""
-    usys1 = unitsystem("kpc", "Myr", "radian", "Msun", "mas / yr")
-    usys1_clone = unitsystem("kpc", "Myr", "radian", "Msun", "mas / yr")
+    usys1 = unitsystem("kpc", "Myr", "radian", "Msun", "K")
+    usys1_clone = unitsystem("kpc", "Myr", "radian", "Msun", "K")
 
-    usys2 = unitsystem("kpc", "Myr", "radian", "Msun", "kiloarcsecond / yr")
-    usys3 = unitsystem("kpc", "Myr", "radian", "kg", "mas / yr")
+    usys2 = unitsystem("kpc", "Myr", "radian", "Msun", "mK")
+    usys3 = unitsystem("kpc", "Myr", "radian", "kg", "K")
 
     assert usys1 == usys1_clone
     assert usys1_clone == usys1
@@ -182,7 +182,7 @@ def test_compare() -> None:
 
 
 def test_regression_dimension_aliases_spaces() -> None:
-    usys = unitsystem("kpc", "Myr", "radian", "Msun", "mas / yr")
+    usys = unitsystem("kpc", "Myr", "radian", "Msun")
     assert usys["angular speed"] == usys["angular velocity"]
 
 
@@ -191,7 +191,7 @@ def test_getitem_resolves_every_base_dimension() -> None:
 
     Regression: ``__getitem__`` recomputed the field name from the dimension via
     astropy's first physical-type alias, which does not match the field names
-    declared on ``SIUnitSystem`` / ``CGSUnitSystem`` (e.g. dimension ``current``
+    declared on ``SIUnitSystem`` (e.g. dimension ``current``
     -> astropy alias ``electrical_current`` vs. field ``electric_current``), so
     looking up those dimensions raised ``AttributeError``.
     """
@@ -205,8 +205,8 @@ def test_getitem_resolves_every_base_dimension() -> None:
 def test_uconvert_to_realization_all_base_dimensions() -> None:
     """``uconvert``/``ustrip`` to a realization work for every base dimension.
 
-    All four dimensions whose astropy alias differs from the declared field name
-    (SI current/amount, CGS pressure/kinematic-viscosity) previously raised
+    The dimensions whose astropy alias differs from the declared field name
+    (SI current/amount) previously raised
     ``AttributeError`` from the ``__getitem__`` path.
 
     Expected units are read from the realization's *attributes*, never via
@@ -215,12 +215,9 @@ def test_uconvert_to_realization_all_base_dimensions() -> None:
     """
     assert u.uconvert(si, u.Q(3.0, "mA")).unit == si.electric_current
     assert u.uconvert(si, u.Q(1.0, "mmol")).unit == si.amount
-    assert u.uconvert(cgs, u.Q(2.0, "Pa")).unit == cgs.pressure
-    assert u.uconvert(cgs, u.Q(1.0, "m2 / s")).unit == cgs.kinematic_viscosity
 
     # ``ustrip`` resolves the unit through the same ``__getitem__`` path.
     assert np.isclose(u.ustrip(si, u.Q(3.0, "mA")), 0.003)
-    assert np.isclose(u.ustrip(cgs, u.Q(2.0, "Pa")), 20.0)
 
 
 def test_pickle(tmpdir: Path) -> None:
@@ -449,7 +446,7 @@ def test_building_system_does_not_mutate_realizations():
 
     # Build unrelated systems with the same dimensions but different units.
     custom_si = unitsystem("km", "g", "minute", "mol", "A", "K", "cd", "deg")
-    custom_cgs = unitsystem("m", "kg", "s", "N", "J", "Pa", "Pa s", "m2 / s", "deg")
+    custom_cgs = unitsystem("m", "kg", "s", "deg")
     custom_dimensionless = unitsystem(unit("percent"))
 
     # The globals are untouched.
@@ -465,8 +462,8 @@ def test_building_system_does_not_mutate_realizations():
 
 def test_equivalent():
     """Test that equivalent unit systems are equal."""
-    usys1 = unitsystem("kpc", "Myr", "radian", "Msun", "mas / yr")
-    usys2 = unitsystem("km", "yr", "deg", "kg", "deg / s")
+    usys1 = unitsystem("kpc", "Myr", "radian", "Msun")
+    usys2 = unitsystem("km", "yr", "deg", "kg")
     assert equivalent(usys1, usys2)
 
     usys3 = unitsystem("kpc", "Myr", "radian")
@@ -475,13 +472,60 @@ def test_equivalent():
 
 def test_extend():
     """Test adding additional units to a unit system."""
-    usys1 = unitsystem("kpc", "Myr", "radian", "Msun", "km / s")
-    usys2 = unitsystem(usys1, "mas / yr")
-    assert usys2["angular speed"] == unit("mas / yr")
+    usys1 = unitsystem("kpc", "Myr", "radian", "Msun")
+    usys2 = unitsystem(usys1, "K")
+    assert usys2["temperature"] == unit("K")
 
-    usys3 = unitsystem(usys1, "mas / yr", "pc")
-    assert usys3["angular speed"] == unit("mas / yr")
+    usys3 = unitsystem(usys1, "K", "pc")
+    assert usys3["temperature"] == unit("K")
     assert usys3["length"] == unit("pc")  # overridden
+
+
+@pytest.mark.parametrize(
+    ("units", "bad", "implied_by"),
+    [
+        # velocity is length / time
+        (("kpc", "Myr", "Msun", "rad", "km/s"), "km / s", "'kpc', 'Myr'"),
+        (("kpc", "Myr", "Msun", "rad", "km/s", "km/(s Myr)"), "km / s", "'kpc', 'Myr'"),
+        # specific energy is length^2 / time^2
+        (("kpc", "Gyr", "Msun", "rad", "km2/s2"), "km2 / s2", "'kpc', 'Gyr'"),
+        (("m", "s", "kg", "rad", "erg"), "erg", "'m', 's', 'kg'"),
+        # angular speed is angle / time; solid angle is angle^2
+        (("kpc", "Myr", "rad", "mas/yr"), "mas / yr", "'Myr', 'rad'"),
+        (("rad", "sr"), "sr", "'rad'"),
+        # a dimensionless unit is implied by no units at all
+        (("m", "s", "%"), "%", "no units"),
+    ],
+)
+def test_dependent_units_rejected(units, bad, implied_by):
+    """A unit whose dimension follows from the others' is rejected, by name."""
+    msg = f"{bad!r} has a dimension already implied by {implied_by}"
+    with pytest.raises(ValueError, match=re.escape(msg)):
+        unitsystem(*units)
+
+
+def test_dependent_dimensions_rejected_in_subclass():
+    """A unit-system class with dependent dimensions cannot be defined."""
+    with pytest.raises(ValueError, match="'speed' has a dimension already implied"):
+
+        @dataclass(frozen=True)
+        class _LTSUnitSystem(AbstractUnitSystem):
+            length: Annotated[apyu.UnitBase, dimension("length")]
+            time: Annotated[apyu.UnitBase, dimension("time")]
+            speed: Annotated[apyu.UnitBase, dimension("speed")]
+
+
+@pytest.mark.parametrize(
+    "units",
+    [
+        ("km", "km/s"),  # speed does not follow from length alone
+        ("kpc", "km/s", "Msun", "rad"),
+        (unit("%"),),
+    ],
+)
+def test_independent_units_accepted(units):
+    """Units of independent dimensions build a system."""
+    assert len(unitsystem(*units)) == len(units)
 
 
 def test_abstract_usys_flag():
@@ -518,6 +562,7 @@ def test_simulation_usys():
             continue
 
         usys = unitsystem(DynamicalSimUSysFlag, u1, u2)
+        assert len(usys) == 3  # a given speed is not kept beside length, time
 
         # Verify each base dimension returns a valid unit.
         for dim in ("length", "mass", "time"):

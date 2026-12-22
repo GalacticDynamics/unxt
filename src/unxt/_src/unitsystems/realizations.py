@@ -20,8 +20,8 @@ __all__ = (
 from . import base as _us_base
 from .base import AbstractUnitSystem
 from .builtin import (
-    CGSUnitSystem,
     LengthTimeMassAngleTemperatureUnitSystem,
+    LTMAUnitSystem,
     SIUnitSystem,
     dimensionless,
 )
@@ -68,16 +68,11 @@ si = SIUnitSystem(
 )
 
 #: Centimeter, gram, second unit system
-cgs = CGSUnitSystem(
+cgs = LTMAUnitSystem(
     length=unit("centimeter"),
     time=unit("second"),
     mass=unit("gram"),
     angle=unit("radian"),
-    force=unit("dyne"),
-    energy=unit("erg"),
-    pressure=unit("barye"),
-    dynamic_viscosity=unit("poise"),
-    kinematic_viscosity=unit("stokes"),
 )
 
 
