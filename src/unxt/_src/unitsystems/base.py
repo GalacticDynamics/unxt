@@ -392,9 +392,9 @@ class AbstractUnitSystem:
         # ``electric_current``). The mapping is built once at class creation, so
         # this is O(1) for base dimensions and costs a single failed dict lookup
         # -- no scan, no exception -- for the derived-dimension path below.
-        field = self._dimension_to_field.get(key)
-        if field is not None:
-            return getattr(self, field)
+        name = self._dimension_to_field.get(key)
+        if name is not None:
+            return getattr(self, name)
         for d in self.derived:
             if dimension_of(d) == key:
                 return d
