@@ -1093,3 +1093,17 @@ def test_pickle_from_before_derived_loads(usys):
     old = type(usys).__new__(type(usys))
     old.__setstate__(list(usys.base_units))
     assert old == replace(usys, derived=())
+
+
+def test_subclass_keeps_its_own_setstate(clean_unitsystems_registry):
+    """The old-pickle loader does not replace a subclass's own ``__setstate__``."""
+
+    def own(self, state):
+        pass
+
+    @dataclass(frozen=True, slots=True)
+    class _AmountUnitSystem(AbstractUnitSystem):
+        amount: Annotated[apyu.UnitBase, dimension("amount of substance")]
+        __setstate__ = own
+
+    assert _AmountUnitSystem.__setstate__ is own

@@ -239,7 +239,8 @@ class AbstractUnitSystem:
     def __init_subclass__(cls) -> None:
         # Set before ``@dataclass(slots=True)`` rebuilds the class, which then
         # keeps it rather than generating its own.
-        cls.__setstate__ = setstate_compat
+        if "__setstate__" not in cls.__dict__:
+            cls.__setstate__ = setstate_compat
 
         # In Python 3.14+, annotations are stored via __annotate_func__ (PEP
         # 749) rather than __annotations__. make_dataclass(slots=True) triggers
