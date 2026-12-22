@@ -1095,6 +1095,16 @@ def test_pickle_from_before_derived_loads(usys):
     assert old == replace(usys, derived=())
 
 
+def test_pickle_state_keeps_the_old_layout():
+    """The pickled state is the base units, then the labels only if any.
+
+    That is the layout an older unxt reads: a label-free system loads there
+    exactly, and a labelled one with its base units in place.
+    """
+    assert galactic.__getstate__() == list(galactic.base_units)
+    assert cgs.__getstate__() == [*cgs.base_units, cgs.derived]
+
+
 def test_subclass_keeps_its_own_setstate(clean_unitsystems_registry):
     """The old-pickle loader does not replace a subclass's own ``__setstate__``."""
 

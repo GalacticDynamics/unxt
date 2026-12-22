@@ -139,18 +139,29 @@ def _is_dataclass_slots_rebuild(
     return False
 
 
-def setstate_compat(self: "AbstractUnitSystem", state: list[Any], /) -> None:
-    """Load a pickled built-in system, including one from before ``derived``.
+def _base_fields(usys: "AbstractUnitSystem", /) -> list[Any]:
+    return [f for f in fields(usys) if f.name != "derived"]
 
-    A frozen slots dataclass pickles its fields as a list. ``derived`` comes
-    first, so in a list from before it existed every unit would land one field
-    over. Every subclass gets this as its ``__setstate__``.
+
+def getstate_compat(self: "AbstractUnitSystem", /) -> list[Any]:
+    """Pickle the fields as older unxt did, then ``derived`` if there are labels.
+
+    A frozen slots dataclass pickles its fields as a list, and ``derived``, a
+    base-class field, would come first. Older unxt has no ``derived`` and reads
+    the list positionally, so keeping it out of the front means an older unxt
+    loads a label-free system exactly and a labelled one with its units in
+    place (it ignores the extra item).
     """
-    fs = fields(self)
-    if len(state) == len(fs) - 1:
-        state = [(), *state]
-    for f, v in zip(fs, state, strict=True):
+    state = [getattr(self, f.name) for f in _base_fields(self)]
+    return [*state, self.derived] if self.derived else state
+
+
+def setstate_compat(self: "AbstractUnitSystem", state: list[Any], /) -> None:
+    """Load a state from `getstate_compat`, or from before ``derived`` existed."""
+    fs = _base_fields(self)
+    for f, v in zip(fs, state[: len(fs)], strict=True):
         object.__setattr__(self, f.name, v)
+    object.__setattr__(self, "derived", state[len(fs)] if len(state) > len(fs) else ())
 
 
 # Register AbstractUnitSystem as a static PyTree node
@@ -238,8 +249,9 @@ class AbstractUnitSystem:
 
     def __init_subclass__(cls) -> None:
         # Set before ``@dataclass(slots=True)`` rebuilds the class, which then
-        # keeps it rather than generating its own.
-        if "__setstate__" not in cls.__dict__:
+        # keeps them rather than generating its own; a subclass's own win.
+        if not {"__getstate__", "__setstate__"} & cls.__dict__.keys():
+            cls.__getstate__ = getstate_compat
             cls.__setstate__ = setstate_compat
 
         # In Python 3.14+, annotations are stored via __annotate_func__ (PEP
