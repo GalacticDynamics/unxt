@@ -197,8 +197,10 @@ def unitsystem(*args: Any, derived: Sequence[Any] = ()) -> AbstractUnitSystem:
     ]
 
     def _reduce_(self: AbstractUnitSystem) -> tuple:
-        rebuild = partial(_call_unitsystem, derived=self.derived)
-        return (rebuild, self.base_units)
+        # Without labels, the form older unxt can call.
+        if not self.derived:
+            return (_call_unitsystem, self.base_units)
+        return (partial(_call_unitsystem, derived=self.derived), self.base_units)
 
     # Make and register the dataclass class
     unitsystem_cls: type[AbstractUnitSystem] = make_dataclass(

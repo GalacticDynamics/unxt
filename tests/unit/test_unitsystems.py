@@ -1117,3 +1117,18 @@ def test_subclass_keeps_its_own_setstate(clean_unitsystems_registry):
         __setstate__ = own
 
     assert _AmountUnitSystem.__setstate__ is own
+
+
+def test_generated_label_free_system_reduces_as_before():
+    """A label-free generated system pickles in the form older unxt calls."""
+    from unxt._src.unitsystems.core import _call_unitsystem  # noqa: PLC0415
+
+    usys = unitsystem("cm", "g", "s")
+    assert usys.__reduce__() == (_call_unitsystem, usys.base_units)
+
+
+def test_fractional_power_dimension_composes_and_labels():
+    """ESU charge, a fractional-power dimension, composes and takes ``Fr``."""
+    esu_charge = u.dimension_of(unit("Fr"))
+    assert unitsystem("cm", "s", "g")[esu_charge] == unit("Fr")
+    assert unitsystem("cm", "s", "g", derived=["Fr"])[esu_charge] == unit("Fr")

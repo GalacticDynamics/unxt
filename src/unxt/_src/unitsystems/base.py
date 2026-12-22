@@ -12,6 +12,7 @@ import numpy as np
 import wadler_lindig as wl
 import wadler_lindig_parts as wlp
 from astropy.units import (
+    CompositeUnit,
     NamedUnit,
     PhysicalType,
     UnitBase as AstropyUnitBase,
@@ -395,7 +396,8 @@ class AbstractUnitSystem:
         out: AbstractUnit
         for k, v in _physical_unit_mapping.items():
             if v == key:
-                out = unit(" ".join([f"{x}**{y}" for x, y in k]))
+                # Not via a string: ``m**1.5`` (ESU charge) does not parse.
+                out = CompositeUnit(1, [unit(x) for x, _ in k], [y for _, y in k])
                 break
         else:  # e.g. the dimension of a label like ``cm3 g``
             msg = f"Physical type {key!r} doesn't exist in unit registry."

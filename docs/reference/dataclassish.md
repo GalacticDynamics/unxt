@@ -94,7 +94,7 @@ Field items: [('_names', ['m', 'meter'])]
 
 ## Unit Systems
 
-A unit system exposes one field per base dimension, in declaration order.
+A unit system exposes a `derived` field, its named derived units (empty here), then one field per base dimension, in declaration order.
 
 ```pycon
 >>> # Create a unit system
@@ -107,26 +107,26 @@ Type: <class 'unxt...unitsystems...SIUnitSystem'>
 >>> # Get fields
 >>> fields = dc.fields(si)
 >>> [f.name for f in fields]
-['length', 'mass', 'time', 'amount', 'electric_current', 'temperature', 'luminous_intensity', 'angle']
+['derived', 'length', 'mass', 'time', 'amount', 'electric_current', 'temperature', 'luminous_intensity', 'angle']
 
 >>> # Get field keys, values, items
 >>> print(f"Field keys: {list(dc.field_keys(si))}")
-Field keys: ['length', 'mass', 'time', 'amount', 'electric_current', 'temperature', 'luminous_intensity', 'angle']
+Field keys: ['derived', 'length', 'mass', 'time', 'amount', 'electric_current', 'temperature', 'luminous_intensity', 'angle']
 >>> print(f"Field values: {list(dc.field_values(si))}")
-Field values: [Unit("m"), Unit("kg"), Unit("s"), Unit("mol"), Unit("A"), Unit("K"), Unit("cd"), Unit("rad")]
+Field values: [(), Unit("m"), Unit("kg"), Unit("s"), Unit("mol"), Unit("A"), Unit("K"), Unit("cd"), Unit("rad")]
 >>> print(f"Field items: {list(dc.field_items(si))}")
-Field items: [('length', Unit("m")), ('mass', Unit("kg")), ('time', Unit("s")), ('amount', Unit("mol")), ('electric_current', Unit("A")), ('temperature', Unit("K")), ('luminous_intensity', Unit("cd")), ('angle', Unit("rad"))]
+Field items: [('derived', ()), ('length', Unit("m")), ('mass', Unit("kg")), ('time', Unit("s")), ('amount', Unit("mol")), ('electric_current', Unit("A")), ('temperature', Unit("K")), ('luminous_intensity', Unit("cd")), ('angle', Unit("rad"))]
 ```
 
 ```pycon
 >>> # Convert to dict and tuple
 >>> ussystem_dict = dc.asdict(si)
 >>> print(f"asdict(unit_system): {ussystem_dict}")
-asdict(unit_system): {'length': Unit("m"), 'mass': Unit("kg"), 'time': Unit("s"), 'amount': Unit("mol"), 'electric_current': Unit("A"), 'temperature': Unit("K"), 'luminous_intensity': Unit("cd"), 'angle': Unit("rad")}
+asdict(unit_system): {'derived': (), 'length': Unit("m"), 'mass': Unit("kg"), 'time': Unit("s"), 'amount': Unit("mol"), 'electric_current': Unit("A"), 'temperature': Unit("K"), 'luminous_intensity': Unit("cd"), 'angle': Unit("rad")}
 
 >>> ussystem_tuple = dc.astuple(si)
 >>> print(f"astuple(unit_system): {ussystem_tuple}")
-astuple(unit_system): (Unit("m"), Unit("kg"), Unit("s"), Unit("mol"), Unit("A"), Unit("K"), Unit("cd"), Unit("rad"))
+astuple(unit_system): ((), Unit("m"), Unit("kg"), Unit("s"), Unit("mol"), Unit("A"), Unit("K"), Unit("cd"), Unit("rad"))
 ```
 
 ## Quantities
