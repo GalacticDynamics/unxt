@@ -345,9 +345,9 @@ class AbstractUnitSystem:
         _UNITSYSTEMS_REGISTRY[dims] = cls
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "derived", tuple(self.derived))
-        dims = [dimension_of(d) for d in self.derived]
-        for i, (d, dim) in enumerate(zip(self.derived, dims, strict=True)):
+        labels = tuple(self.derived)
+        dims = [dimension_of(d) for d in labels]
+        for i, (d, dim) in enumerate(zip(labels, dims, strict=True)):
             if dim in self._dimension_to_field or dim in dims[:i]:
                 why = f"its dimension {dim!r} already has a unit in this system"
             else:
@@ -367,8 +367,9 @@ class AbstractUnitSystem:
             )
             raise ValueError(msg)
 
-        # Sorted by dimension (see `_sorted_labels`).
-        object.__setattr__(self, "derived", _sorted_labels(self.derived))
+        # Sorted by dimension (see `_sorted_labels`), after validation, which
+        # names a function unit like ``dex(K)`` that the sort key cannot read.
+        object.__setattr__(self, "derived", _sorted_labels(labels))
 
     # ===============================================================
     # USys API
