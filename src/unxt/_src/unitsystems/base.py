@@ -525,12 +525,12 @@ class AbstractUnitSystem:
         """
         indent = kwargs.get("indent", 2)
 
-        def call(head: str, items: list[str], /, *, end: str = ")") -> "wl.AbstractDoc":
+        def call(head: str, items: list[Any], /, *, end: str = ")") -> "wl.AbstractDoc":
             # One break opportunity per item, so a long system wraps instead of
             # running off the line.
             return wl.bracketed(
                 begin=wl.TextDoc(head),
-                docs=[wl.TextDoc(s) for s in items],
+                docs=[wl.TextDoc(s) if isinstance(s, str) else s for s in items],
                 sep=wl.comma,
                 end=wl.TextDoc(end),
                 indent=indent,
@@ -565,15 +565,12 @@ class AbstractUnitSystem:
         if not self.derived:
             return call("unitsystem([", [repr(s) for s in strs], end="])")
         labels = [repr(d.to_string()) for d in self.derived]
-        return wl.bracketed(
-            begin=wl.TextDoc("unitsystem("),
-            docs=[
+        return call(
+            "unitsystem(",
+            [
                 call("[", [repr(s) for s in strs], end="]"),
                 call("derived=[", labels, end="]"),
             ],
-            sep=wl.comma,
-            end=wl.TextDoc(")"),
-            indent=indent,
         )
 
     def __repr__(self) -> str:
