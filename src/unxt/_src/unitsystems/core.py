@@ -4,7 +4,7 @@ __all__ = ("unitsystem", "unitsystem_of")
 
 
 from collections.abc import Sequence
-from dataclasses import field, make_dataclass
+from dataclasses import field, make_dataclass, replace
 from typing import Annotated, Any
 
 import equinox as eqx
@@ -19,7 +19,7 @@ from astropy.units import UnitBase as AstropyUnitBase
 from plum import dispatch
 
 from . import base, builtin_dimensions as ud
-from .base import AbstractUnitSystem
+from .base import AbstractUnitSystem, getstate_compat
 from .builtin import DimensionlessUnitSystem, dimensionless
 from .flags import (
     AbstractUSysFlag,
@@ -58,7 +58,9 @@ def unitsystem(usys: AbstractUnitSystem, /) -> AbstractUnitSystem:
 
 
 @dispatch
-def unitsystem(seq: Sequence[Any], /) -> AbstractUnitSystem:
+def unitsystem(
+    seq: Sequence[Any], /, *, derived: Sequence[Any] = ()
+) -> AbstractUnitSystem:
     """Build a unit system from a sequence of units.
 
     Examples
@@ -80,12 +82,17 @@ def unitsystem(seq: Sequence[Any], /) -> AbstractUnitSystem:
     >>> u.unitsystem(["km"])
     unitsystem(['km'])
 
+    Named units for derived dimensions are labels, given as ``derived``:
+
+    >>> u.unitsystem(["cm", "s", "g"], derived=["erg"])
+    unitsystem(['cm', 'g', 's'], derived=['erg'])
+
     """
     # Elements of an explicit sequence are units. Convert them up front so a
     # single-element list dispatches to the unit-building path below rather than
     # to the ``str`` named-system lookup (``unitsystem(["km"])`` must not become
     # ``unitsystem("km")``).
-    return unitsystem(*map(unit, seq)) if len(seq) > 0 else dimensionless
+    return unitsystem(*map(unit, seq), derived=derived)
 
 
 @dispatch
@@ -103,7 +110,7 @@ def unitsystem(_: None, /) -> DimensionlessUnitSystem:
 
 
 @dispatch
-def unitsystem(*args: Any) -> AbstractUnitSystem:
+def unitsystem(*args: Any, derived: Sequence[Any] = ()) -> AbstractUnitSystem:
     """Convert a set of arguments to a UnitSystem.
 
     Examples
@@ -119,13 +126,25 @@ def unitsystem(*args: Any) -> AbstractUnitSystem:
     >>> unitsystem()
     DimensionlessUnitSystem()
 
+    ``derived`` names units for derived dimensions. Each is a label, not a base
+    unit, and must equal the unit the base units compose:
+
+    >>> usys = unitsystem("cm", "s", "g", derived=["erg"])
+    >>> usys["energy"], len(usys)
+    (Unit("erg"), 3)
+
     """
+    if isinstance(derived, str | AstropyUnitBase):
+        msg = f"derived must be a sequence of units, e.g. derived=[{derived!r}]"
+        raise TypeError(msg)
+    derived = tuple(map(unit, derived))
+
     # No units -> the dimensionless system. Building an empty ``UnitSystem()``
     # here would be a distinct, non-``dimensionless`` class that then answers
-    # every derived-dimension lookup with a silent SI default. Mirror the empty
-    # ``Sequence`` dispatch, which already returns the dimensionless singleton.
+    # every derived-dimension lookup with a silent SI default. Labels without
+    # units still go through validation, which rejects them.
     if not args:
-        return dimensionless
+        return DimensionlessUnitSystem(derived=derived) if derived else dimensionless
 
     # Convert everything to a unit
     args = tuple(map(unit, args))
@@ -151,7 +170,8 @@ def unitsystem(*args: Any) -> AbstractUnitSystem:
     unit_by_dim = dict(zip(dims, args, strict=True))
     reg_cls = base.registered_unitsystem(dims)
     if reg_cls is not None:
-        return reg_cls(*(unit_by_dim[d] for d in reg_cls._base_dimensions))  # noqa: SLF001
+        units = (unit_by_dim[d] for d in reg_cls._base_dimensions)  # noqa: SLF001
+        return reg_cls(*units, derived=derived)
 
     # Registered classes are already checked; a new one is checked here, before
     # the units are sorted, so the error names the units as given.
@@ -176,7 +196,12 @@ def unitsystem(*args: Any) -> AbstractUnitSystem:
     ]
 
     def _reduce_(self: AbstractUnitSystem) -> tuple:
-        return (_call_unitsystem, self.base_units, None, None, None, None)
+        # The form older unxt can call; labels ride in the state, which older
+        # unxt ignores past its own fields. A tuple tells `setstate_compat`
+        # that the instance is already built.
+        if not self.derived:
+            return (_call_unitsystem, self.base_units)
+        return (_call_unitsystem, self.base_units, tuple(getstate_compat(self)))
 
     # Make and register the dataclass class
     unitsystem_cls: type[AbstractUnitSystem] = make_dataclass(
@@ -198,7 +223,7 @@ def unitsystem(*args: Any) -> AbstractUnitSystem:
     jtu.register_static(unitsystem_cls)
 
     # Make the dataclass instance
-    return unitsystem_cls(*args)
+    return unitsystem_cls(*args, derived=derived)
 
 
 @dispatch
@@ -279,6 +304,13 @@ def unitsystem(usys: AbstractUnitSystem, *args: Any) -> AbstractUnitSystem:
     >>> new_usys
     unitsystem(['pc', 'Myr', 'solMass', 'rad', 'K'])
 
+    Named derived units are kept where the new base units still compose them
+    exactly. Swapping grams for kilograms keeps only cgs's ``St``:
+
+    >>> from unxt.unitsystems import cgs
+    >>> unitsystem(cgs, "kg")
+    unitsystem(['cm', 's', 'kg', 'rad'], derived=['St'])
+
     """
     # TODO: not need this hack for single-string inputs
     # TODO: process new units without making a whole unit system
@@ -290,7 +322,9 @@ def unitsystem(usys: AbstractUnitSystem, *args: Any) -> AbstractUnitSystem:
     current_units = [
         u for u in usys.base_units if dimension_of(u) not in new_usys.base_dimensions
     ]
-    return unitsystem(*current_units, *args)
+    out = unitsystem(*current_units, *args)
+    kept = tuple(d for d in usys.derived if out[dimension_of(d)] == d)
+    return replace(out, derived=kept)
 
 
 @dispatch

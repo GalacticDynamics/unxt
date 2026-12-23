@@ -3,7 +3,7 @@
 __all__ = ("UNITSYSTEMS_REGISTRY", "AbstractUnitSystem")
 
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, fields
 from types import MappingProxyType
 from typing import Any, ClassVar, get_args, get_type_hints
 
@@ -11,14 +11,20 @@ import jax.tree_util as jtu
 import numpy as np
 import wadler_lindig as wl
 import wadler_lindig_parts as wlp
-from astropy.units import NamedUnit, PhysicalType, UnitBase as AstropyUnitBase
+from astropy.units import (
+    CompositeUnit,
+    NamedUnit,
+    PhysicalType,
+    UnitBase as AstropyUnitBase,
+    UnitsError,
+)
 from astropy.units.physical import _physical_unit_mapping
 
 from is_annotated import isannotated
 
 from .utils import parse_dimlike_name
 from unxt._src import fmt  # noqa: F401  # registers ``abbrev`` and the aliases
-from unxt.dims import AbstractDimension, dimension
+from unxt.dims import AbstractDimension, dimension, dimension_of
 from unxt.units import AbstractUnit, unit
 
 Unit = AstropyUnitBase
@@ -134,6 +140,57 @@ def _is_dataclass_slots_rebuild(
     return False
 
 
+def _base_fields(usys: "AbstractUnitSystem", /) -> list[Any]:
+    return [f for f in fields(usys) if f.name != "derived"]
+
+
+def _sorted_labels(labels: Any, /) -> tuple[AbstractUnit, ...]:
+    """Sort labels by dimension, so their order changes neither ``==`` nor `hash`.
+
+    The key is the dimension in SI base units: a system has one label per
+    dimension, and ``erg`` and ``cm2 g / s2`` sort to the same place, so
+    spelling does not change ``==``. It still changes `hash`, which follows
+    astropy's unit hash, as it does for base units.
+    """
+
+    def key(d: AbstractUnit) -> tuple[tuple[str, Any], ...]:
+        si = d.decompose()
+        return tuple(sorted(zip((b.name for b in si.bases), si.powers, strict=True)))
+
+    return tuple(sorted(labels, key=key))
+
+
+def getstate_compat(self: "AbstractUnitSystem", /) -> list[Any]:
+    """Pickle the fields as older unxt did, then ``derived`` if there are labels.
+
+    A frozen slots dataclass pickles its fields as a list, and ``derived``, a
+    base-class field, would come first. Older unxt has no ``derived`` and reads
+    the list positionally, so keeping it out of the front means an older unxt
+    loads a label-free system exactly and a labelled one with its units in
+    place (it ignores the extra item).
+    """
+    state = [getattr(self, f.name) for f in _base_fields(self)]
+    return [*state, self.derived] if self.derived else state
+
+
+def setstate_compat(self: "AbstractUnitSystem", state: Any, /) -> None:
+    """Load a state from `getstate_compat`, or from before ``derived`` existed.
+
+    A tuple comes from a labelled generated system's ``__reduce__``. The
+    instance is then already built by ``unitsystem``, maybe as a class that
+    orders its fields differently, so only its labels, the last item, are set.
+    """
+    if isinstance(state, tuple):
+        object.__setattr__(self, "derived", _sorted_labels(state[-1]))
+        return
+    fs = _base_fields(self)
+    n = len(fs)
+    for f, v in zip(fs, state[:n], strict=True):
+        object.__setattr__(self, f.name, v)
+    labels = state[n] if len(state) > n else ()
+    object.__setattr__(self, "derived", _sorted_labels(labels))
+
+
 # Register AbstractUnitSystem as a static PyTree node
 # This ensures unit systems are treated as constants in JAX transformations
 @jtu.register_static
@@ -187,7 +244,21 @@ class AbstractUnitSystem:
     >>> len(usys)
     5
 
+    A system can also name units for derived dimensions. These are labels, not
+    base units: each must equal the unit the base units compose, exactly.
+
+    >>> usys = unitsystem("cm", "s", "g", derived=["erg"])
+    >>> usys["energy"]
+    Unit("erg")
+    >>> len(usys)
+    3
+
     """
+
+    #: Named units for derived dimensions (labels, see above), stored as a
+    #: tuple sorted by dimension. Part of ``==`` and `hash`, so a label-only
+    #: difference retraces under `jax.jit`.
+    derived: Sequence[AbstractUnit] = field(default=(), kw_only=True)
 
     # ===============================================================
     # Class-level
@@ -205,6 +276,12 @@ class AbstractUnitSystem:
     _base_field_names: ClassVar[tuple[str, ...]]
 
     def __init_subclass__(cls) -> None:
+        # Set before ``@dataclass(slots=True)`` rebuilds the class, which then
+        # keeps them rather than generating its own; a subclass's own win.
+        if not {"__getstate__", "__setstate__"} & cls.__dict__.keys():
+            cls.__getstate__ = getstate_compat
+            cls.__setstate__ = setstate_compat
+
         # In Python 3.14+, annotations are stored via __annotate_func__ (PEP
         # 749) rather than __annotations__. make_dataclass(slots=True) triggers
         # __init_subclass__ via types.new_class() *before* cls.__annotate__ is
@@ -267,6 +344,33 @@ class AbstractUnitSystem:
         cls._base_field_names = field_names
         _UNITSYSTEMS_REGISTRY[dims] = cls
 
+    def __post_init__(self) -> None:
+        labels = tuple(self.derived)
+        dims = [dimension_of(d) for d in labels]
+        for i, (d, dim) in enumerate(zip(labels, dims, strict=True)):
+            if dim in self._dimension_to_field or dim in dims[:i]:
+                why = f"its dimension {dim!r} already has a unit in this system"
+            else:
+                try:
+                    composed = self._compose(dim)
+                except KeyError:
+                    why = "it has no named dimension"
+                except UnitsError:
+                    why = "the base units cannot compose it"
+                else:
+                    if d == composed:
+                        continue
+                    why = f"the base units compose {composed.to_string()!r}"
+            msg = (
+                f"derived unit {d.to_string()!r} is not a label for this system: "
+                f"{why}. A derived unit must equal the composed unit exactly."
+            )
+            raise ValueError(msg)
+
+        # Sorted by dimension (see `_sorted_labels`), after validation, which
+        # names a function unit like ``dex(K)`` that the sort key cannot read.
+        object.__setattr__(self, "derived", _sorted_labels(labels))
+
     # ===============================================================
     # USys API
 
@@ -310,20 +414,26 @@ class AbstractUnitSystem:
         # ``electrical_current`` but ``SIUnitSystem`` names the field
         # ``electric_current``). The mapping is built once at class creation, so
         # this is O(1) for base dimensions and costs a single failed dict lookup
-        # -- no scan, no exception -- for the derived-dimension path below.
-        field = self._dimension_to_field.get(key)
-        if field is not None:
-            return getattr(self, field)
+        # for the derived-dimension path below, which then scans the labels.
+        name = self._dimension_to_field.get(key)
+        if name is not None:
+            return getattr(self, name)
+        for d in self.derived:
+            if dimension_of(d) == key:
+                return d
+        return self._compose(key)
 
+    def _compose(self, key: AbstractDimension, /) -> AbstractUnit:
+        """Compose the unit of a derived dimension from the base units."""
         out: AbstractUnit
         for k, v in _physical_unit_mapping.items():
             if v == key:
-                out = unit(" ".join([f"{x}**{y}" for x, y in k]))
+                # Not via a string: ``m**1.5`` (ESU charge) does not parse.
+                out = CompositeUnit(1, [unit(x) for x, _ in k], [y for _, y in k])
                 break
-        # IDK if it's possible to get here
-        else:
-            msg = f"Physical type {key!r} doesn't exist in unit registry."  # pragma: no cover  # noqa: E501
-            raise KeyError(msg)  # pragma: no cover
+        else:  # e.g. the dimension of a label like ``cm3 g``
+            msg = f"Physical type {key!r} doesn't exist in unit registry."
+            raise KeyError(msg)
 
         out = out.decompose(self.base_units)
         out._scale = 1.0  # noqa: SLF001
@@ -415,12 +525,12 @@ class AbstractUnitSystem:
         """
         indent = kwargs.get("indent", 2)
 
-        def call(head: str, items: list[str], /, *, end: str = ")") -> "wl.AbstractDoc":
+        def call(head: str, items: list[Any], /, *, end: str = ")") -> "wl.AbstractDoc":
             # One break opportunity per item, so a long system wraps instead of
             # running off the line.
             return wl.bracketed(
                 begin=wl.TextDoc(head),
-                docs=[wl.TextDoc(s) for s in items],
+                docs=[wl.TextDoc(s) if isinstance(s, str) else s for s in items],
                 sep=wl.comma,
                 end=wl.TextDoc(end),
                 indent=indent,
@@ -452,7 +562,16 @@ class AbstractUnitSystem:
         # *system* name rather than a unit, so a one-unit system needs the list
         # to reconstruct -- and using it at every arity keeps one spelling
         # instead of a special case that only shows up for ``n == 1``.
-        return call("unitsystem([", [repr(s) for s in strs], end="])")
+        if not self.derived:
+            return call("unitsystem([", [repr(s) for s in strs], end="])")
+        labels = [repr(d.to_string()) for d in self.derived]
+        return call(
+            "unitsystem(",
+            [
+                call("[", [repr(s) for s in strs], end="]"),
+                call("derived=[", labels, end="]"),
+            ],
+        )
 
     def __repr__(self) -> str:
         """Return a *reconstructing* representation: ``eval(repr(u)) == u``.

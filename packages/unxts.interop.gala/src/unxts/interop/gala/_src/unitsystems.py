@@ -7,6 +7,7 @@ __all__ = (
 
 
 from contextlib import suppress
+from dataclasses import replace
 
 import astropy.units as apyu
 import gala.units
@@ -42,6 +43,12 @@ def unitsystem(value: gala.units.UnitSystem, /) -> AbstractUnitSystem:
     >>> u.unitsystem(gu.UnitSystem(apyu.kpc, apyu.Myr, apyu.Msun, apyu.rad, apyu.K))
     unitsystem(['kpc', 'Myr', 'solMass', 'rad', 'K'])
 
+    A preferred unit that the base units compose exactly is kept as a named
+    derived unit:
+
+    >>> u.unitsystem(gu.UnitSystem(apyu.cm, apyu.s, apyu.g, apyu.rad, apyu.erg))
+    unitsystem(['cm', 's', 'g', 'rad'], derived=['erg'])
+
     gala's ``galactic`` and ``solarsystem`` become unxt's unit systems of the
     same name:
 
@@ -65,8 +72,14 @@ def unitsystem(value: gala.units.UnitSystem, /) -> AbstractUnitSystem:
         with suppress(ValueError, AttributeError):
             if value == named:
                 return out
-    extras = (x for x in value._registry.values() if _is_extra_base(x))  # noqa: SLF001
-    return unitsystem(*value._core_units, *extras)  # noqa: SLF001
+    registry = value._registry.values()  # noqa: SLF001
+    out = unitsystem(*value._core_units, *filter(_is_extra_base, registry))  # noqa: SLF001
+    # Keep each preferred unit that is a valid label. astropy raises
+    # AttributeError for the physical type of a logarithmic unit, e.g. dex(K).
+    for x in registry:
+        with suppress(ValueError, AttributeError):
+            out = replace(out, derived=(*out.derived, x))
+    return out
 
 
 # gala's core units are a length, time, mass and angle. Of the other units a
@@ -171,4 +184,5 @@ def convert_unxt_unitsystem_to_gala_unitsystem(
         return gala.units.solarsystem
     if isinstance(usys, DimensionlessUnitSystem):
         return gala.units.dimensionless
-    return gala.units.UnitSystem(*(convert(u, AstropyUnit) for u in usys.base_units))
+    units = (*usys.base_units, *usys.derived)
+    return gala.units.UnitSystem(*(convert(u, AstropyUnit) for u in units))

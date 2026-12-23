@@ -1,9 +1,11 @@
 """Test the `unxt.unitsystems` module."""
 
+import copy
+import dataclasses
 import itertools
 import pickle
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Annotated
 
@@ -942,3 +944,305 @@ class TestUnitSystemRendering:
         """
         for usys in (u.unitsystem("m", "s", "kg", "rad"), u.unitsystem(["km"])):
             assert repr(usys).startswith("unitsystem(")
+
+
+# ===================================================================
+# Named derived units: labels inside a system, not part of its definition
+
+
+CGS_LABELS = {
+    "force": "dyn",
+    "energy": "erg",
+    "pressure": "Ba",
+    "dynamic viscosity": "P",
+    "kinematic viscosity": "St",
+}
+
+
+@pytest.mark.parametrize(("dim", "label"), CGS_LABELS.items())
+def test_cgs_derived_units_are_named(dim, label):
+    """``cgs`` looks up its named derived units, e.g. erg for energy."""
+    assert cgs[dim].to_string() == label
+
+
+def test_cgs_derived_units_do_not_define_the_system():
+    """The labels stay out of the base units, the length and the class."""
+    plain = unitsystem("cm", "s", "g", "rad")
+    assert cgs.base_units == plain.base_units
+    assert len(cgs) == 4
+    assert type(cgs) is type(plain)
+
+
+def test_derived_unit_falls_back_to_composition():
+    """A dimension without a label is composed from the base units."""
+    assert cgs["velocity"] == unit("cm / s")
+
+
+def test_derived_units_given_to_unitsystem():
+    """``unitsystem`` takes the labels as ``derived``, units or strings."""
+    usys = unitsystem("cm", "s", "g", derived=["erg", apyu.dyn])
+    assert usys.derived == (unit("dyn"), unit("erg"))
+    assert usys["energy"].to_string() == "erg"
+    assert usys["force"].to_string() == "dyn"
+    assert unitsystem(["cm", "s", "g"], derived=["erg"]) == unitsystem(
+        "cm", "s", "g", derived=["erg"]
+    )
+
+
+@pytest.mark.parametrize(
+    ("units", "derived", "match"),
+    [
+        # erg is 1e-7 m2 kg / s2, not exactly the m, kg, s energy unit
+        (("m", "s", "kg", "rad"), ["erg"], "'erg'"),
+        # km / s is not kpc / Myr
+        (("kpc", "Myr", "Msun", "rad"), ["km/s"], "'km / s'"),
+        # the ampere does not follow from cm, s, g
+        (("cm", "s", "g", "rad"), ["A"], "'A'"),
+        # a base dimension already has its unit
+        (("cm", "s", "g", "rad"), ["cm"], "'cm'"),
+        # one label per dimension
+        (("cm", "s", "g", "rad"), ["erg", "cm2 g / s2"], "already has a unit"),
+        # astropy names no dimension for cm3 g
+        (("cm", "s", "g", "rad"), ["cm3 g"], r"'cm3 g'.*no named dimension"),
+        # no units compose any label
+        ((), ["erg"], "'erg'"),
+    ],
+)
+def test_derived_unit_must_equal_the_composed_unit(units, derived, match):
+    """A label must be exactly the unit the base units compose, else it errors."""
+    with pytest.raises(ValueError, match=match):
+        unitsystem(*units, derived=derived)
+
+
+def test_derived_units_set_equality_and_hash():
+    """Systems that differ only in labels are different static values."""
+    plain = unitsystem("cm", "s", "g", "rad")
+    assert cgs != plain
+    assert hash(cgs) != hash(plain)
+    assert cgs == unitsystem("cm", "s", "g", "rad", derived=cgs.derived)
+
+
+def test_derived_units_order_does_not_matter():
+    """Labels are sorted, so their order changes neither ``==`` nor `hash`."""
+    a = unitsystem("cm", "s", "g", derived=["erg", "dyn"])
+    b = unitsystem("cm", "s", "g", derived=["dyn", "erg"])
+    assert a == b
+    assert hash(a) == hash(b)
+    assert repr(a) == "unitsystem(['cm', 'g', 's'], derived=['dyn', 'erg'])"
+
+
+def test_derived_units_sort_by_dimension_not_spelling():
+    """Equal labels spelled differently keep the same place in the order."""
+    a = unitsystem("cm", "s", "g", derived=["erg", "dyn"])
+    b = unitsystem("cm", "s", "g", derived=["cm2 g / s2", "dyn"])
+    assert a == b
+
+
+def test_unpickled_labels_are_sorted():
+    """A pickle state with labels out of order loads equal to the sorted system."""
+    usys = type(cgs).__new__(type(cgs))
+    usys.__setstate__([*cgs.base_units, tuple(reversed(cgs.derived))])
+    assert usys == cgs
+    assert hash(usys) == hash(cgs)
+
+
+def test_derived_units_do_not_share_a_jit_trace():
+    """Under `jax.jit` a label-only difference retraces."""
+    import jax  # noqa: PLC0415
+
+    traces = []
+
+    @jax.jit
+    def f(x, usys):
+        traces.append(usys)
+        return x
+
+    f(1.0, cgs)
+    f(1.0, unitsystem("cm", "s", "g", "rad"))
+    assert len(traces) == 2
+
+
+def test_derived_units_repr_round_trips():
+    """``repr`` shows the labels and rebuilds the system."""
+    assert repr(cgs) == (
+        "unitsystem(['cm', 's', 'g', 'rad'], derived=['Ba', 'P', 'dyn', 'erg', 'St'])"
+    )
+    assert eval(repr(cgs), {"unitsystem": unitsystem}) == cgs  # noqa: S307
+
+
+@pytest.mark.parametrize(
+    "usys", [cgs, unitsystem("cm", "s", "g", derived=["erg"])], ids=["cgs", "new"]
+)
+def test_derived_units_pickle(usys, tmp_path: Path):
+    """Labels survive pickling, for built-in and generated classes."""
+    path = tmp_path / "usys.pkl"
+    path.write_bytes(pickle.dumps(usys))
+    usys2 = pickle.loads(path.read_bytes())  # noqa: S301
+    assert usys2 == usys
+    assert usys2.derived == usys.derived
+
+
+def test_extending_a_system_keeps_the_labels_that_still_hold():
+    """``unitsystem(usys, ...)`` keeps each label the new base units compose."""
+    assert unitsystem(cgs, "cm") == cgs
+    assert unitsystem(cgs, "K").derived == cgs.derived
+    # kg breaks every label with a mass in it; St (cm2 / s) has none
+    assert unitsystem(cgs, "kg").derived == (unit("St"),)
+    assert unitsystem(cgs, "m").derived == ()
+
+
+@pytest.mark.parametrize(
+    "usys",
+    [unitsystem("cm", "g", "s"), unitsystem("cm", "s", "g", derived=["erg"])],
+    ids=["plain", "labelled"],
+)
+def test_generated_unitsystem_copies(usys):
+    """A generated class copies, labels included."""
+    assert copy.copy(usys) == usys
+    assert copy.deepcopy(usys) == usys
+
+
+def test_derived_units_given_as_one_string_rejected():
+    """``derived`` is a sequence of units; a lone unit is a clear error."""
+    with pytest.raises(TypeError, match="sequence of units"):
+        unitsystem("cm", "s", "g", derived="erg")
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda: type(cgs)(*cgs.base_units, derived=list(cgs.derived)),
+        lambda: replace(cgs, derived=list(cgs.derived)),
+    ],
+    ids=["class", "replace"],
+)
+def test_derived_units_stored_as_a_tuple(build):
+    """A class or ``replace`` given a list of labels stores a tuple."""
+    usys = build()
+    assert type(usys.derived) is tuple
+    assert usys == cgs
+    assert hash(usys) == hash(cgs)
+
+
+@pytest.mark.parametrize("usys", [galactic, cgs, si, dimensionless], ids=str)
+def test_pickle_from_before_derived_loads(usys):
+    """A built-in system pickled before ``derived`` existed loads unchanged.
+
+    Such a pickle holds the base units as a list, which pickle hands to
+    ``__setstate__``; ``derived`` is the first field and is missing from it.
+    """
+    old = type(usys).__new__(type(usys))
+    old.__setstate__(list(usys.base_units))
+    assert old == replace(usys, derived=())
+
+
+def test_pickle_state_keeps_the_old_layout():
+    """The pickled state is the base units, then the labels only if any.
+
+    That is the layout an older unxt reads: a label-free system loads there
+    exactly, and a labelled one with its base units in place.
+    """
+    assert galactic.__getstate__() == list(galactic.base_units)
+    assert cgs.__getstate__() == [*cgs.base_units, cgs.derived]
+
+
+def test_subclass_keeps_its_own_setstate(clean_unitsystems_registry):
+    """The old-pickle loader does not replace a subclass's own ``__setstate__``."""
+
+    def own(self, state):
+        pass
+
+    @dataclass(frozen=True, slots=True)
+    class _AmountUnitSystem(AbstractUnitSystem):
+        amount: Annotated[apyu.UnitBase, dimension("amount of substance")]
+        __setstate__ = own
+
+    assert _AmountUnitSystem.__setstate__ is own
+
+
+@pytest.mark.parametrize("slots", [True, False])
+def test_unpickling_places_base_units_by_dimension(clean_unitsystems_registry, slots):
+    """A labelled pickle loads right where another class owns its dimensions."""
+    data = pickle.dumps(unitsystem("cm", "s", "cd", derived=["cm / s"]))
+    clean_unitsystems_registry.clear()
+
+    @dataclass(frozen=True, slots=slots)
+    class _TLIUnitSystem(AbstractUnitSystem):
+        time: Annotated[apyu.UnitBase, dimension("time")]
+        length: Annotated[apyu.UnitBase, dimension("length")]
+        luminous_intensity: Annotated[apyu.UnitBase, dimension("luminous intensity")]
+        note: str = "mine"
+        derived: tuple = dataclasses.field(default=(), kw_only=True)
+
+    usys = pickle.loads(data)  # noqa: S301
+    assert type(usys) is _TLIUnitSystem
+    assert (usys.time, usys.length, usys.luminous_intensity) == (
+        apyu.s,
+        apyu.cm,
+        apyu.cd,
+    )
+    assert usys.derived == (apyu.cm / apyu.s,)
+
+
+def test_unpickling_keeps_fields_where_they_were(clean_unitsystems_registry):
+    """Fields load where they were, whatever their values' dimensions."""
+
+    @dataclass(frozen=True, slots=True)
+    class _NotedUnitSystem(AbstractUnitSystem):
+        length: Annotated[apyu.UnitBase, dimension("length")]
+        time: Annotated[apyu.UnitBase, dimension("time")]
+        note: str = "mine"
+
+    # copy and deepcopy reduce and set state as pickle does; a local class
+    # cannot be pickled.
+    for usys in (
+        _NotedUnitSystem(apyu.m, apyu.s),
+        _NotedUnitSystem(apyu.s, apyu.m),  # not checked at construction
+        _NotedUnitSystem(apyu.m, apyu.m),
+    ):
+        for out in (copy.copy(usys), copy.deepcopy(usys)):
+            assert (out.length, out.time, out.note) == (
+                usys.length,
+                usys.time,
+                usys.note,
+            )
+
+    # Without slots, a redeclared ``derived`` default is a class attribute.
+    @dataclass(frozen=True)
+    class _AreaUnitSystem(AbstractUnitSystem):
+        length: Annotated[apyu.UnitBase, dimension("length")]
+        derived: tuple = dataclasses.field(default=(apyu.cm**2,), kw_only=True)
+
+    usys = _AreaUnitSystem(apyu.cm)
+    for out in (copy.copy(usys), copy.deepcopy(usys)):
+        assert (out.length, out.derived) == (apyu.cm, (apyu.cm**2,))
+
+    swapped = type(cgs)(apyu.s, apyu.m, apyu.g, apyu.rad)
+    assert pickle.loads(pickle.dumps(swapped)) == swapped  # noqa: S301
+
+
+def test_generated_label_free_system_reduces_as_before():
+    """A label-free generated system pickles in the form older unxt calls."""
+    from unxt._src.unitsystems.core import _call_unitsystem  # noqa: PLC0415
+
+    usys = unitsystem("cm", "g", "s")
+    assert usys.__reduce__() == (_call_unitsystem, usys.base_units)
+
+
+def test_generated_labelled_system_reduces_to_what_older_unxt_calls():
+    """Labels ride in the state; the callable takes no keyword older unxt lacks."""
+    from unxt._src.unitsystems.core import _call_unitsystem  # noqa: PLC0415
+
+    usys = unitsystem("cm", "g", "s", derived=["erg"])
+    assert usys.__reduce__() == (
+        _call_unitsystem,
+        usys.base_units,
+        (*usys.base_units, usys.derived),
+    )
+
+
+def test_fractional_power_dimension_composes_and_labels():
+    """ESU charge, a fractional-power dimension, composes and takes ``Fr``."""
+    esu_charge = u.dimension_of(unit("Fr"))
+    assert unitsystem("cm", "s", "g")[esu_charge] == unit("Fr")
+    assert unitsystem("cm", "s", "g", derived=["Fr"])[esu_charge] == unit("Fr")
