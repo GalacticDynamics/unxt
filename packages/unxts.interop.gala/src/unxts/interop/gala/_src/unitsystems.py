@@ -74,18 +74,12 @@ def unitsystem(value: gala.units.UnitSystem, /) -> AbstractUnitSystem:
                 return out
     registry = value._registry.values()  # noqa: SLF001
     out = unitsystem(*value._core_units, *filter(_is_extra_base, registry))  # noqa: SLF001
-    return replace(out, derived=tuple(x for x in registry if _is_label(out, x)))
-
-
-def _is_label(usys: AbstractUnitSystem, x: AstropyUnit, /) -> bool:
-    """Whether ``x`` is valid as a named derived unit of ``usys``."""
-    # astropy raises AttributeError for the physical type of a logarithmic unit
-    # gala wraps, e.g. dex(K).
-    try:
-        replace(usys, derived=(x,))
-    except (ValueError, AttributeError):
-        return False
-    return True
+    # Keep each preferred unit that is a valid label. astropy raises
+    # AttributeError for the physical type of a logarithmic unit, e.g. dex(K).
+    for x in registry:
+        with suppress(ValueError, AttributeError):
+            out = replace(out, derived=(*out.derived, x))
+    return out
 
 
 # gala's core units are a length, time, mass and angle. Of the other units a
