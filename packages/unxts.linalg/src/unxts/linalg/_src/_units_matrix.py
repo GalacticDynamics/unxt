@@ -495,6 +495,30 @@ class UnitsMatrix:
     def __repr__(self) -> str:
         return f'UnitsMatrix("{self.to_string()}")'
 
+    def __format__(self, format_spec: str, /) -> str:
+        """Format the unit structure through the `wadler_lindig_parts` engine.
+
+        An empty spec is `repr`. A markup or an alias wraps the structure
+        `pparts` decomposes it into; `QuantityMatrix` renders its unit the same
+        way.
+
+        Examples
+        --------
+        >>> from unxts.linalg import UnitsMatrix
+        >>> units = UnitsMatrix((("m", "s"), ("kg", "rad")))
+
+        >>> f"{units}"
+        'UnitsMatrix("((m, s), (kg, rad))")'
+
+        >>> f"{units:bare}"
+        '((m, s), (kg, rad))'
+
+        >>> f"{units:latex}"
+        '$((m, s), (kg, rad))$'
+
+        """
+        return wlp.pspec(self, format_spec)
+
     def __eq__(self, other: Any, /) -> bool:
         if isinstance(other, UnitsMatrix):
             if self._units.shape != other._units.shape:

@@ -1,8 +1,9 @@
 """Tests for QuantityMatrix printing with wadler-lindig."""
 
 import jax.numpy as jnp
+import pytest
 import wadler_lindig as wl
-from unxts.linalg import QM, QuantityMatrix
+from unxts.linalg import QM, QuantityMatrix, UnitsMatrix
 
 
 class TestQuantityMatrixShortName:
@@ -27,6 +28,24 @@ class TestQuantityMatrixShortName:
         result = wl.pformat(qv, use_short_name=True)
         assert result.startswith("QM(")
         assert "unit='(m, s, kg)'" in result
+
+
+class TestUnitsMatrixFormat:
+    """``UnitsMatrix`` takes a format spec, which it used to refuse."""
+
+    def test_empty_spec_is_repr(self):
+        units = UnitsMatrix(("m", "s", "kg"))
+        assert f"{units}" == repr(units) == 'UnitsMatrix("(m, s, kg)")'
+
+    def test_markups_wrap_the_structure(self):
+        units = UnitsMatrix((("m", "s"), ("kg", "rad")))
+        assert f"{units:bare}" == "((m, s), (kg, rad))"
+        assert f"{units:latex}" == "$((m, s), (kg, rad))$"
+        assert f"{units:html}" == "<span>((m, s), (kg, rad))</span>"
+
+    def test_bad_spec_raises(self):
+        with pytest.raises(ValueError, match="nonsense"):
+            f"{UnitsMatrix(('m', 's')):nonsense}"
 
 
 class TestQuantityMatrixMarkup:
