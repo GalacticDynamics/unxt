@@ -442,10 +442,11 @@ jobs:
 
       - name: Test package
         run: |
-          # src doctests: leaf dir `unxts/interop/gala` shadows the installed
-          # `gala`, so sybil mis-imports it; use namespace-aware --doctest-modules.
-          uv run --frozen --package unxts-interop-gala pytest packages/unxts.interop.gala/src --doctest-modules -o addopts="--import-mode=importlib" -o consider_namespace_packages=true -o doctest_optionflags="ELLIPSIS NORMALIZE_WHITESPACE"
-          uv run --frozen --package unxts-interop-gala pytest packages/unxts.interop.gala/tests --cov=packages/unxts.interop.gala/src --cov-report=xml --cov-report=term -n logical --dist=loadfile
+          # src doctests run through sybil (which, unlike --doctest-modules,
+          # finds the `@dispatch` methods' docstrings). The leaf dir
+          # `unxts/interop/gala` shadows the installed `gala`, so pytest must
+          # import the package namespace-aware.
+          uv run --frozen --package unxts-interop-gala pytest packages/unxts.interop.gala/src packages/unxts.interop.gala/tests -o consider_namespace_packages=true --cov=packages/unxts.interop.gala/src --cov-report=xml --cov-report=term -n logical --dist=loadfile
 
       - name: Upload coverage report
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
