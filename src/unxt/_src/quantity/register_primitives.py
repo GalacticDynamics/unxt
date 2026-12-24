@@ -9,6 +9,7 @@ from typing import Any, Literal, SupportsIndex, TypeAlias, overload
 
 import equinox as eqx
 import jax
+import jax.extend.core as jexc
 import jax.tree as jt
 import numpy as np
 import quax
@@ -22,6 +23,8 @@ from jax._src.lax import linalg as lax_linalg
 from jax.extend.core.primitives import add_jaxvals_p
 from jaxtyping import Array, ArrayLike, DTypeLike, Int
 from plum import convert, promote, type_unparametrized as type_np
+from quax._compat import jit_p
+from quax._primitives import jit_quax
 
 import quaxed.lax as qlax
 
@@ -3032,6 +3035,64 @@ def is_finite_p(x: ABCQ) -> ABCQ:
 
     """
     return _as_dimensionless_like(x, lax.is_finite(ustrip(x)))
+
+
+# ==============================================================================
+
+
+if JAX_VERSION >= (0, 12, 0):  # pragma: no cover -- jax-version guard
+    # How JAX labels a jaxpr traced from `jnp.hypot`, up to the line number.
+    _HYPOT_SRC = f"hypot at {jnp.hypot.__wrapped__.__code__.co_filename}:"
+
+    def _is_hypot(jaxpr: Any, /) -> bool:
+        """Whether ``jaxpr`` is ``jnp.hypot``, possibly batched, and nothing more.
+
+        The jaxpr of a derivative carries the same label, but it also returns
+        tangents or residuals, whose units are not those of the operands. So the
+        one output must be the first output of the ``custom_jvp`` that
+        ``jnp.hypot`` calls, which is the hypotenuse.
+        """
+        if not str(jaxpr.jaxpr.debug_info.func_src_info).startswith(_HYPOT_SRC):
+            return False
+        hypots = [e for e in jaxpr.eqns if e.primitive.name == "custom_jvp_call"]
+        outs = jaxpr.jaxpr.outvars
+        return len(hypots) == 1 and len(outs) == 1 and outs[0] is hypots[0].outvars[0]
+
+    @quax.register(jit_p)
+    def jit_p_qq(x: ABCQ, y: ABCQ, /, *, jaxpr: Any, **kw: Any) -> Any:
+        """Call a jitted function of two quantities, taking ``jnp.hypot`` whole.
+
+        From JAX 0.12 ``jnp.hypot`` rescales its operands by a power of two when
+        they are near overflow or underflow, which it finds by comparing them with
+        raw numbers. That is meaningless for a dimensionful quantity, so the rules
+        for the primitives in its body refuse it. ``hypot(a x, a y) == a hypot(x, y)``
+        for ``a > 0``, though, so it can be called on the values in a common unit.
+
+        The jaxpr itself is called, not ``jnp.hypot``, so that a `jax.vmap` inside
+        `quax.quaxify` is respected: JAX has already batched the jaxpr by then.
+        Every other jitted function goes on to quax's own ``jit_p`` rule.
+
+        Examples
+        --------
+        >>> import quaxed.numpy as jnp
+        >>> import unxt as u
+
+        >>> jnp.hypot(u.Q(3.0, "m"), u.Q(400.0, "cm"))
+        Quantity(Array(5., dtype=float32...), unit='m')
+
+        """
+        if not _is_hypot(jaxpr):
+            return jit_quax(x, y, jaxpr=jaxpr, **kw)
+
+        x = convert(x, Quantity) if isinstance(x, AbstractAngle) else x
+        xv, yv = ustrip(x), ustrip(x.unit, y)
+        if jnp.result_type(yv) == jnp.result_type(y.value):
+            out = jit_p.bind(xv, yv, jaxpr=jaxpr, **kw)
+        else:
+            # Converting an integer gives a float, which the jitted jaxpr was not
+            # traced for, so evaluate its equations instead.
+            out = jexc.jaxpr_as_fun(jaxpr)(xv, yv)
+        return [revalue(x, out[0])]
 
 
 # ==============================================================================

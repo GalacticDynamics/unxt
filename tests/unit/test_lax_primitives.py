@@ -541,3 +541,67 @@ def test_trig_jvp_inside_quaxify(fn):
     got = quax.quaxify(jax.grad(fn))(u.Q(0.5, ""))
     assert got.unit == u.unit("")
     assert np.isclose(np.asarray(got.value), jax.grad(fn)(0.5))
+
+
+@pytest.mark.parametrize("jit", [False, True], ids=["eager", "jit"])
+@pytest.mark.parametrize(
+    ("x", "y", "want"),
+    [
+        (u.Q(3.0, "m"), u.Q(400.0, "cm"), u.Q(5.0, "m")),
+        (u.Q(3, "m"), u.Q(400, "cm"), u.Q(5.0, "m")),  # converting makes a float
+        (u.Q(300.0, "%"), u.Q(4.0, ""), u.Q(500.0, "%")),
+        (u.Angle(3.0, "rad"), u.Angle(4.0, "rad"), u.Q(5.0, "rad")),
+        (u.Q(3e30, "m"), u.Q(4e30, "m"), u.Q(5e30, "m")),  # squares overflow
+        (u.Q(0.0, "m"), u.Q(0.0, "m"), u.Q(0.0, "m")),
+    ],
+    ids=str,
+)
+def test_hypot_units(x, y, want, jit):
+    """`hypot` converts to the first operand's unit, on every JAX version."""
+    got = (jax.jit(qnp.hypot) if jit else qnp.hypot)(x, y)
+    assert type(got) is u.Q
+    assert got.unit == want.unit
+    np.testing.assert_allclose(got.value, want.value, rtol=1e-6)
+
+
+def test_hypot_incompatible_units():
+    with pytest.raises(UnitConversionError):
+        qnp.hypot(u.Q(3.0, "m"), u.Q(4.0, "s"))
+
+
+@pytest.mark.parametrize("in_axes", [(0, 0), (0, 1), (1, 0), (0, None)], ids=str)
+@pytest.mark.parametrize("inner", [True, False], ids=["inner", "outer"])
+def test_hypot_vmap(in_axes, inner):
+    """A `vmap` on either side of `quaxify` maps the axes it was given."""
+    x = np.arange(1.0, 10.0, dtype=np.float32).reshape(3, 3)
+    y = x[0] if in_axes[1] is None else x**2
+    want = jax.vmap(jnp.hypot, in_axes)(x, y)
+    if inner:
+        fn = quax.quaxify(jax.vmap(jnp.hypot, in_axes))
+    else:
+        fn = jax.vmap(quax.quaxify(jnp.hypot), in_axes)
+    got = fn(u.Q(x, "m"), u.Q(y, "m"))
+    assert got.unit == u.unit("m")
+    np.testing.assert_allclose(got.value, want, rtol=1e-6)
+
+
+def test_hypot_grad():
+    """The derivative is the one JAX declares for `hypot`, at first and second order."""
+
+    def fn(v):
+        return qnp.hypot(u.Q(v, "m"), u.Q(400.0, "cm")).value
+
+    assert np.isclose(jax.grad(fn)(3.0), 0.6)
+    assert np.isclose(jax.hessian(fn)(3.0), 0.128)
+
+
+def test_jitted_function_named_hypot():
+    """Only JAX's own `hypot` is special, not any jitted function of that name."""
+
+    @jax.jit
+    def hypot(x, y):
+        return x * y
+
+    got = quax.quaxify(hypot)(u.Q(3.0, "m"), u.Q(4.0, "s"))
+    assert got.unit == u.unit("m s")
+    assert got.value == 12.0

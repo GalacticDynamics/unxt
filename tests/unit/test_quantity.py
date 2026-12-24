@@ -25,7 +25,6 @@ import quaxed.numpy as jnp
 
 import unxt as u
 from unxt._src.quantity.base import _is_different_from_default
-from unxt._src.quantity.register_primitives import JAX_VERSION
 
 xps = make_strategies_namespace(jax_xp)
 
@@ -913,16 +912,6 @@ def test_reshape():
     assert q.reshape(2, 3).unit == u.unit("m")
 
 
-@pytest.mark.xfail(
-    JAX_VERSION >= (0, 12, 0),
-    reason=(
-        "JAX 0.12's `jnp.hypot` rescales by powers of two, guarded by comparing"
-        " the quantity to raw constants, which unxt refuses for dimensionful"
-        " quantities."
-    ),
-    raises=jax.errors.JaxRuntimeError,
-    strict=True,
-)
 def test_hypot():
     """Test the ``jnp.hypot`` method."""
     q1 = u.Q(3, "m")
@@ -931,7 +920,10 @@ def test_hypot():
 
     q1 = u.Q([1, 2, 3], "m")
     q2 = u.Q([4, 5, 6], "m")
-    assert all(jnp.hypot(q1, q2) == u.Q([4.1231055, 5.3851647, 6.7082043], "m"))
+    got = jnp.hypot(q1, q2)
+    assert got.unit == u.unit("m")
+    # The last digit differs between JAX's implementations before and after 0.12.
+    np.testing.assert_allclose(got.value, [4.1231055, 5.3851647, 6.7082043], rtol=1e-6)
 
 
 def test_mod():
