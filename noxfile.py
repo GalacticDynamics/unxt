@@ -190,6 +190,8 @@ def _parse_pytest_paths(package: PackageEnum, /) -> list[str]:  # noqa: C901
     # directory: pytest's namespace-package path insertion would otherwise let a
     # leaf like ``unxts/interop/xarray`` shadow the real ``xarray`` when it
     # collects the src doctests. Those doctests are exercised via the docs pages.
+    # unxts.interop.gala also collects its ``src``: with
+    # ``consider_namespace_packages`` pytest imports it as ``unxts.interop.gala``.
     match package:
         case PackageEnum.unxt:
             return ["README.md", "docs", "src/", "tests/"]
@@ -202,7 +204,12 @@ def _parse_pytest_paths(package: PackageEnum, /) -> list[str]:  # noqa: C901
         case PackageEnum.hypothesis:
             return ["packages/unxts.hypothesis/tests"]
         case PackageEnum.interop_gala:
-            return ["packages/unxts.interop.gala/tests"]
+            return [
+                "packages/unxts.interop.gala/src",
+                "packages/unxts.interop.gala/tests",
+                "-o",
+                "consider_namespace_packages=true",
+            ]
         case PackageEnum.interop_matplotlib:
             return ["packages/unxts.interop.matplotlib/tests"]
         case PackageEnum.interop_numpyro:

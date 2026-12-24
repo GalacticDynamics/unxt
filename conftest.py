@@ -1,14 +1,17 @@
 """Doctest configuration."""
 
+import importlib
 import os
 from collections.abc import Callable, Iterable, Sequence
 from doctest import ELLIPSIS, NORMALIZE_WHITESPACE
 from pathlib import Path
 from typing import Any
 
-from sybil import Document, Region, Sybil
+from sybil import Document, Example, Region, Sybil
+from sybil.document import PythonDocument
 from sybil.evaluators.doctest import DocTestEvaluator
 from sybil.evaluators.python import PythonEvaluator
+from sybil.example import NotEvaluated
 from sybil.parsers import myst
 from sybil.parsers.abstract.codeblock import PythonDocTestOrCodeBlockParser
 from sybil.parsers.abstract.doctest import DocTestStringParser
@@ -74,6 +77,28 @@ markdown_parsers: Sequence[Callable[[Document], Iterable[Region]]] = [
     myst.SkipParser(),
 ]
 
+
+class SrcPythonDocument(PythonDocument):
+    """Import a module under ``src/`` by its dotted path below ``src/``.
+
+    Sybil names the module by walking up ``__init__.py`` dirs, which stops at a
+    PEP 420 namespace dir: ``unxts/interop/gala/_src/x.py`` becomes
+    ``gala._src.x``, which imports the real ``gala``.
+    """
+
+    def import_document(self, example: Example) -> None:
+        """Import the module and expose its names to the doctests."""
+        parts = Path(self.path).with_suffix("").parts
+        if "src" not in parts:
+            return super().import_document(example)
+        parts = parts[len(parts) - parts[::-1].index("src") :]
+        if parts[-1] == "__init__":
+            parts = parts[:-1]
+        self.namespace.update(importlib.import_module(".".join(parts)).__dict__)
+        self.pop_evaluator(self.import_document)
+        raise NotEvaluated
+
+
 docs = Sybil(parsers=markdown_parsers, patterns=["*.md"])
 python = Sybil(
     parsers=[
@@ -82,24 +107,18 @@ python = Sybil(
         PlainDocTestParser(doctest_optionflags=optionflags),
     ],
     patterns=["*.py"],
+    document_types={".py": SrcPythonDocument},
 )
 
 
 _sybil_collect_file = (docs + python).pytest()
 
-# Sybil imports a doctest module by walking up through ``__init__.py`` dirs, so
-# at a PEP 420 namespace boundary it computes a leaf-based module name instead
-# of the real ``unxts.<pkg>`` one. For the packages whose leaf shadows an
-# installed library (gala/xarray/hypothesis) that name collides with the real
-# library and the import fails loudly. ``unxts.linalg`` has no such collision,
-# so the mis-import silently succeeds instead, duplicating classes (e.g.
-# ``UnitsMatrix``) between the two module trees. Their ``src`` doctests are
-# instead run with pytest's ``--doctest-modules --import-mode=importlib``
-# (namespace-aware) in each package's CI job, so skip them here.
-# (unxts.interop.matplotlib also collides but has no ``src`` doctests, so sybil
-# never imports it; it stays on the normal path.)
+# These packages' ``src`` doctests still run with pytest's
+# ``--doctest-modules --import-mode=importlib`` in their own CI job, so skip
+# them here. Moving them onto ``SrcPythonDocument`` (as unxts.interop.gala is)
+# also runs the docstrings of ``@dispatch`` methods, which ``--doctest-modules``
+# never finds.
 _DOCTEST_MODULE_SRC = (
-    "packages/unxts.interop.gala/src/",
     "packages/unxts.interop.numpyro/src/",
     "packages/unxts.interop.xarray/src/",
     "packages/unxts.hypothesis/src/",
@@ -142,6 +161,7 @@ if not OptDeps.ASTROPY.installed:
 if not OptDeps.UNXTS_INTEROP_GALA.installed:
     collect_ignore_glob.append("docs/packages/unxts.interop.gala/*")
     collect_ignore_glob.append("packages/unxts.interop.gala/docs/*")
+    collect_ignore_glob.append("packages/unxts.interop.gala/src/*")
 if not OptDeps.UNXTS_INTEROP_MATPLOTLIB.installed:
     collect_ignore_glob.append("docs/packages/unxts.interop.matplotlib/*")
     collect_ignore_glob.append("packages/unxts.interop.matplotlib/docs/*")
