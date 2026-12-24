@@ -23,6 +23,7 @@ dependencies = [
   "plum-dispatch>=2.5.7,!=2.10.0",
   "unxt>=2.0.0",
   "unxts.api>=2.0.0",
+  "wadler-lindig-parts>=0.4.0",
 ]
 description = "Dimension-parametrized quantities for unxt (canonical: unxts.parametric)"
 dynamic = ["version"]
