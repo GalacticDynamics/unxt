@@ -9,6 +9,7 @@ from typing import Any
 
 import equinox as eqx
 import wadler_lindig as wl
+import wadler_lindig_parts as wlp
 from astropy.units import PhysicalType
 from jaxtyping import Array, Shaped
 from plum import dispatch, parametric, type_unparametrized
@@ -309,3 +310,28 @@ class AbstractParametricQuantity(AbstractQuantity):
             use_short_name=config.quantity_str.use_short_name,
             indent=config.quantity_str.indent,
         )
+
+
+@wlp.render_options.dispatch  # type: ignore[misc]
+def render_options(obj: AbstractParametricQuantity, /, *, spec: Any) -> dict[str, Any]:
+    """Carry the type parameter into a ``call``-layout format spec.
+
+    ``include_params`` is not a word of the spec grammar, so without this
+    ``f"{q:compact}"`` rendered ``PQ(...)`` while ``f"{q}"`` rendered
+    ``PQ['length'](...)``. A spec now follows ``str``, so it follows the
+    ``quantity_str.include_params`` setting as well.
+
+    Examples
+    --------
+    >>> import unxts.parametric as up
+    >>> q = up.PQ([1, 2, 3], "m")
+
+    >>> f"{q}"
+    "ParametricQuantity['length']([1, 2, 3], unit='m')"
+    >>> f"{q:compact}"
+    "PQ['length']([1, 2, 3], unit='m')"
+    >>> f"{q:call}"
+    "ParametricQuantity['length']([1, 2, 3], unit='m')"
+
+    """
+    return {"include_params": parametric_config.quantity_str.include_params}

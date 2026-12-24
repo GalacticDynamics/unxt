@@ -4874,6 +4874,7 @@ dependencies = [
     { name = "plum-dispatch" },
     { name = "unxt" },
     { name = "unxts-api" },
+    { name = "wadler-lindig-parts" },
 ]
 
 [package.dev-dependencies]
@@ -4894,6 +4895,7 @@ requires-dist = [
     { name = "plum-dispatch", specifier = ">=2.5.7,!=2.10.0" },
     { name = "unxt", editable = "." },
     { name = "unxts-api", editable = "packages/unxts.api" },
+    { name = "wadler-lindig-parts", specifier = ">=0.4.0" },
 ]
 
 [package.metadata.requires-dev]
