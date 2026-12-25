@@ -3269,6 +3269,37 @@ def logistic_p(x: ABCQ, /, **kw: Any) -> ABCQ:
 # ==============================================================================
 
 
+@quax.register(lax.le_to_p)
+def le_to_p_qq(x: ABCQ, y: ABCQ, /) -> ABCQ:
+    """Less than or equal to of two quantities, in the total order that sorts NaN.
+
+    ``jnp.searchsorted`` lowers to it.
+
+    Examples
+    --------
+    >>> import quaxed.numpy as jnp
+    >>> import unxt as u
+
+    >>> edges = u.Q(jnp.asarray([0.0, 1.0, 2.0]), "km")
+    >>> x = u.Q(jnp.asarray([500.0, 1000.0]), "m")
+    >>> jnp.searchsorted(edges, x, side="right")
+    Array([1, 2], dtype=int32)
+
+    """
+    xv = ustrip(x)
+    xv = _error_if(  # TODO: customize Exception type
+        xv,
+        not is_unit_convertible(x.unit, y.unit),
+        f"Cannot compare Q(x, {x.unit}) <= Q(y, {y.unit}).",
+    )
+    yv = ustrip(x.unit, y)  # this can change the dtype
+    xv, yv = promote_dtypes_if_needed((x.dtype, y.dtype), xv, yv)
+    return _as_dimensionless_like(x, lax.le_to_p.bind(xv, yv))
+
+
+# ==============================================================================
+
+
 @quax.register(lax.lt_p)
 def lt_p_qq(x: ABCQ, y: ABCQ, /) -> ABCQ:
     """Less than of two quantities.
@@ -3441,6 +3472,37 @@ def lt_p_qv(x: ABCQ, y: ArrayLike, /) -> ABCQ:
         f"Cannot compare Q(x, {x.unit}) < y (except for y=0 or +/-inf).",
     )
     return _as_dimensionless_like(x, jnp.less(xv, y))  # re-dispatch on the value
+
+
+# ==============================================================================
+
+
+@quax.register(lax.lt_to_p)
+def lt_to_p_qq(x: ABCQ, y: ABCQ, /) -> ABCQ:
+    """Less than of two quantities, in the total order that sorts NaN.
+
+    ``jnp.searchsorted`` lowers to it, and so ``jnp.digitize`` and ``jnp.interp``.
+
+    Examples
+    --------
+    >>> import quaxed.numpy as jnp
+    >>> import unxt as u
+
+    >>> x = u.Q(jnp.arange(0, 10), "deg")
+    >>> x_bins = u.Q(jnp.linspace(0, 10, 4), "deg")
+    >>> jnp.digitize(x, x_bins)
+    Array([1, 1, 1, 1, 2, 2, 2, 3, 3, 3], dtype=int32)
+
+    """
+    xv = ustrip(x)
+    xv = _error_if(  # TODO: customize Exception type
+        xv,
+        not is_unit_convertible(x.unit, y.unit),
+        f"Cannot compare Q(x, {x.unit}) < Q(y, {y.unit}).",
+    )
+    yv = ustrip(x.unit, y)  # this can change the dtype
+    xv, yv = promote_dtypes_if_needed((x.dtype, y.dtype), xv, yv)
+    return _as_dimensionless_like(x, lax.lt_to_p.bind(xv, yv))
 
 
 # ==============================================================================
@@ -4820,30 +4882,6 @@ def rsqrt_p(x: ABCQ, /, **kw: Any) -> ABCQ:
 
     """
     return type_np(x)(lax.rsqrt_p.bind(ustrip(x), **kw), unit=x.unit ** (-1 / 2))
-
-
-# ==============================================================================
-
-
-@quax.register(lax.scan_p)
-def scan_p(arg0: ABCQ, arg1: ABCQ, /, *args: ArrayLike, **kw: Any) -> list[Array]:
-    """Scan operator, e.g. for ``numpy.digitize``.
-
-    Examples
-    --------
-    >>> import quaxed.numpy as jnp
-    >>> import unxt as u
-
-    >>> x = u.Q(jnp.arange(0, 10), "deg")
-    >>> x_bins = u.Q(jnp.linspace(0, 10, 4), "deg")
-    >>> jnp.digitize(x, x_bins)
-    Array([1, 1, 1, 1, 2, 2, 2, 3, 3, 3], dtype=int32)
-
-    """
-    u = unit_of(arg0)
-    arg0_ = ustrip(u, arg0)
-    arg1_ = ustrip(u, arg1)
-    return lax.scan_p.bind(arg0_, arg1_, *args, **kw)  # type: ignore[no-untyped-call]
 
 
 # ==============================================================================
