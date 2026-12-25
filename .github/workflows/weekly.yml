@@ -79,6 +79,13 @@ jobs:
           uv sync --no-default-groups --extra all --group test-all --group
           test-ecosystem --upgrade
 
+      # Not in the `test-ecosystem` group: dwax needs quax>=0.5 and jax>=0.10.2,
+      # and the lockfile is shared, so listing it there would lift the locked
+      # quax and jax for every other CI job too. Move it into the group once
+      # unxt's own floors reach those.
+      - name: Install dwax
+        run: uv pip install "dwax>=0.1.0"
+
       - name: Test
         run: >
           uv run --no-sync pytest tests/integration --benchmark-disable -n
