@@ -541,3 +541,58 @@ def test_trig_jvp_inside_quaxify(fn):
     got = quax.quaxify(jax.grad(fn))(u.Q(0.5, ""))
     assert got.unit == u.unit("")
     assert np.isclose(np.asarray(got.value), jax.grad(fn)(0.5))
+
+
+def _scan_sum(init, xs):
+    return lax.scan(lambda c, x: (c + x, None), init, xs)[0]
+
+
+def _scan_sum_squares(init, xs):
+    return lax.scan(lambda c, x: (c + x * x, None), init, xs)[0]
+
+
+@pytest.mark.parametrize("jit", [False, True], ids=["eager", "jit"])
+@pytest.mark.parametrize(
+    ("fn", "unit", "want"),
+    [
+        (_scan_sum, "m", 6.0),
+        (_scan_sum, "km", 6e-3),
+        (_scan_sum_squares, "m2", 14.0),
+    ],
+)
+def test_scan_from_a_quantity_over_quantities_keeps_units(fn, unit, want, jit):
+    """The carry's unit was dropped, and the loop ran on bare numbers."""
+    f = quax.quaxify(jax.jit(fn) if jit else fn)
+    got = f(u.Q(0.0, unit), u.Q(jnp.asarray([1.0, 2.0, 3.0]), "m"))
+    assert isinstance(got, u.Q)
+    assert got.unit == u.unit(unit)
+    assert np.isclose(np.asarray(got.value), want)
+
+
+def test_scan_checks_units_inside_the_body():
+    """``m + m2`` in the body ran on bare numbers and gave a plain array."""
+    with pytest.raises(UnitConversionError):
+        quax.quaxify(_scan_sum_squares)(u.Q(0.0, "m"), u.Q(jnp.arange(3.0), "m"))
+
+
+@pytest.mark.parametrize("method", ["scan", "scan_unrolled", "sort", "compare_all"])
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_searchsorted_converts_units(method, side):
+    """``searchsorted`` compares with ``lt_to`` and ``le_to``, and a unit each."""
+    edges = jnp.asarray([0.0, 1.0, 2.0])
+    x = jnp.asarray([-1.0, 0.0, 0.5, 1.0, 3.0])
+
+    def f(a, v):
+        return jnp.searchsorted(a, v, side=side, method=method)
+
+    got = quax.quaxify(f)(u.Q(edges, "km"), u.Q(1000 * x, "m"))
+    np.testing.assert_array_equal(
+        np.asarray(u.ustrip(AllowValue, "", got)), f(edges, x)
+    )
+
+
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_searchsorted_refuses_incompatible_units(side):
+    """Lengths cannot be sorted into times."""
+    with pytest.raises(Exception, match=r"Cannot compare|not convertible"):
+        qnp.searchsorted(u.Q(jnp.arange(3.0), "s"), u.Q(1.0, "m"), side=side)
