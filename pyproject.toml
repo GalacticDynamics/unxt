@@ -27,13 +27,11 @@ dependencies = [
   "jaxlib>=0.7.2",
   "jaxtyping>=0.3.9",
   "optional-dependencies>=0.4.1",
-  # 2.10.0 is the one release whose mypyc-compiled `Function` is a native class:
-  # not weak-referenceable, so `jax.jit(<dispatched function>)` raises, and with
-  # no instance `__dict__`, so `__doc__` assignment fails. Fixed in 2.10.1 by
-  # beartype/plum#319. Keep the exclusion: 2.10.0 stays broken forever, and `!=`
-  # on a single bad release is exactly what keeps a resolver off it.
-  "plum-dispatch>=2.7.0,!=2.10.0",
-  "plum-dispatch>=2.9.0; python_version>='3.14'",
+  # Not 2.10.0: its mypyc-compiled `Function` is a native class, so not
+  # weak-referenceable (`jax.jit(<dispatched function>)` raises) and without an
+  # instance `__dict__` (`__doc__` assignment fails). Fixed in 2.10.1 by
+  # beartype/plum#319.
+  "plum-dispatch>=2.10.1",
   "quax>=0.5.0",
   "quax-blocks>=0.5.0",
   "quaxed>=0.10.6",
