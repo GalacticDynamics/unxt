@@ -4629,10 +4629,7 @@ test = [
 ]
 
 [package.metadata]
-requires-dist = [
-    { name = "plum-dispatch", specifier = ">=2.5.7,!=2.10.0" },
-    { name = "plum-dispatch", marker = "python_full_version >= '3.14'", specifier = ">=2.9.0" },
-]
+requires-dist = [{ name = "plum-dispatch", specifier = ">=2.10.1" }]
 
 [package.metadata.requires-dev]
 test = [
@@ -4787,7 +4784,7 @@ test = [
 [package.metadata]
 requires-dist = [
     { name = "numpyro", specifier = ">=0.22.0" },
-    { name = "plum-dispatch", specifier = ">=2.7.0" },
+    { name = "plum-dispatch", specifier = ">=2.10.1" },
     { name = "unxt", editable = "." },
 ]
 
@@ -4867,7 +4864,7 @@ test = [
 requires-dist = [
     { name = "equinox", specifier = ">=0.11.8" },
     { name = "jaxtyping", specifier = ">=0.2.34" },
-    { name = "plum-dispatch", specifier = ">=2.5.7,!=2.10.0" },
+    { name = "plum-dispatch", specifier = ">=2.10.1" },
     { name = "quax", specifier = ">=0.5.0" },
     { name = "unxt", editable = "." },
     { name = "wadler-lindig-parts", specifier = ">=0.4.0" },
@@ -4911,7 +4908,7 @@ test = [
 [package.metadata]
 requires-dist = [
     { name = "astropy", specifier = ">=7.1" },
-    { name = "plum-dispatch", specifier = ">=2.5.7,!=2.10.0" },
+    { name = "plum-dispatch", specifier = ">=2.10.1" },
     { name = "unxt", editable = "." },
     { name = "unxts-api", editable = "packages/unxts.api" },
     { name = "wadler-lindig-parts", specifier = ">=0.4.0" },

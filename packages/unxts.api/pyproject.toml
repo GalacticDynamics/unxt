@@ -17,11 +17,9 @@ classifiers = [
   "Topic :: Scientific/Engineering",
   "Typing :: Typed",
 ]
-# !=2.10.0: see the root `pyproject.toml`. The 3.14 floor is spelled out because,
-# unlike the sibling packages, this one does not depend on `unxt` to supply it.
 dependencies = [
-  "plum-dispatch>=2.5.7,!=2.10.0",
-  "plum-dispatch>=2.9.0; python_version>='3.14'",
+  # See the root `pyproject.toml`: 2.10.0's compiled `Function` breaks `jax.jit`.
+  "plum-dispatch>=2.10.1",
 ]
 description = "Abstract dispatch API definitions for unxt (canonical: unxts.api)"
 dynamic = ["version"]

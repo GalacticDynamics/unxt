@@ -17,7 +17,7 @@ classifiers = [
   "Topic :: Scientific/Engineering",
   "Typing :: Typed",
 ]
-dependencies = ["unxt>=2.1.0", "numpyro>=0.22.0", "plum-dispatch>=2.7.0"]
+dependencies = ["unxt>=2.1.0", "numpyro>=0.22.0", "plum-dispatch>=2.10.1"]
 description = "NumPyro integration for unxt (canonical: unxts.interop.numpyro)"
 dynamic = ["version"]
 license = "BSD-3-Clause"
