@@ -596,3 +596,52 @@ def test_searchsorted_refuses_incompatible_units(side):
     """Lengths cannot be sorted into times."""
     with pytest.raises(Exception, match=r"Cannot compare|not convertible"):
         qnp.searchsorted(u.Q(jnp.arange(3.0), "s"), u.Q(1.0, "m"), side=side)
+
+
+@pytest.mark.parametrize("jit", [False, True], ids=["eager", "jit"])
+@pytest.mark.parametrize("unit", ["", "%"])
+@pytest.mark.parametrize(
+    "fn",
+    [
+        lambda x: x + (1 + 2j),
+        lambda x: (1 + 2j) - x,
+        lambda x: lax.complex(x, jnp.ones_like(x.real) * 2),
+        lambda x: lax.complex(jnp.float32(2), x),
+    ],
+    ids=["add", "rsub", "imag_array", "real_array"],
+)
+def test_complex_from_a_quantity_and_an_array(fn, unit, jit):
+    """Real-with-complex arithmetic builds `complex_p` from one part of each."""
+    f = quax.quaxify(jax.jit(fn) if jit else fn)
+    got = f(u.Q(0.5, "").uconvert(unit))
+    assert got.unit == u.unit("")
+    assert np.isclose(np.asarray(got.value), fn(jnp.float32(0.5)))
+
+
+@pytest.mark.parametrize(
+    "args", [(u.Q(1.0, "m"), 2.0), (2.0, u.Q(1.0, "m"))], ids=["qv", "vq"]
+)
+def test_complex_refuses_a_dimensionful_quantity_with_an_array(args):
+    """A length and a bare number are not two parts of one complex number."""
+    with pytest.raises(UnitConversionError):
+        quax.quaxify(lax.complex)(*args)
+
+
+@pytest.mark.skipif(JAX_VERSION < (0, 12, 1), reason="`sinpi_p`: JAX 0.12.1")
+@pytest.mark.parametrize("cls", [u.Q, u.Angle])
+@pytest.mark.parametrize("name", ["sin", "cos", "tan"])
+def test_trigpi_reads_its_operand_like_trig(name, cls):
+    """``sinpi(x)`` is ``sin(pi * x)`` with the same unit handling."""
+    x = cls(20.0, "deg")
+    got = quax.quaxify(getattr(lax, f"{name}pi"))(x)
+    assert type(got) is u.Q
+    assert got.unit == u.unit("")
+    want = quax.quaxify(getattr(lax, name))(jnp.pi * x)
+    assert np.isclose(np.asarray(got.value), np.asarray(want.value))
+
+
+@pytest.mark.skipif(JAX_VERSION < (0, 12, 1), reason="`sinpi_p`: JAX 0.12.1")
+def test_sinpi_refuses_a_length():
+    """Only angles and dimensionless quantities have a sine."""
+    with pytest.raises(UnitConversionError):
+        quax.quaxify(lax.sinpi)(u.Q(1.0, "m"))

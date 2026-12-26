@@ -1137,6 +1137,46 @@ def complex_p(x: ABCQ, y: ABCQ) -> ABCQ:
     return revalue(x, lax.complex(ustrip(x), y_))
 
 
+# Since JAX 0.12.1, arithmetic between a real and a complex array works on the
+# parts and rebuilds the result with `complex_p`, so ``q + 1j`` has a quantity
+# for one part and a plain array for the other. As in `add_p`, the plain array is
+# dimensionless.
+
+
+@quax.register(lax.complex_p)
+def complex_p_qv(x: ABCQ, y: ArrayLike, /) -> ABCQ:
+    """Complex number from a dimensionless quantity and an array.
+
+    Examples
+    --------
+    >>> from quaxed import lax
+    >>> import unxt as u
+
+    >>> lax.complex(u.Q(50.0, "%"), 2.0)
+    Quantity(Array(0.5+2.j, dtype=complex64...), unit='')
+
+    """
+    x = uconvert(one, x)
+    return revalue(x, lax.complex(ustrip(x), y))
+
+
+@quax.register(lax.complex_p)
+def complex_p_vq(x: ArrayLike, y: ABCQ, /) -> ABCQ:
+    """Complex number from an array and a dimensionless quantity.
+
+    Examples
+    --------
+    >>> from quaxed import lax
+    >>> import unxt as u
+
+    >>> lax.complex(1.0, u.Q(50.0, "%"))
+    Quantity(Array(1.+0.5j, dtype=complex64...), unit='')
+
+    """
+    y = uconvert(one, y)
+    return revalue(y, lax.complex(x, ustrip(y)))
+
+
 # ==============================================================================
 # Concatenation
 
@@ -5680,6 +5720,32 @@ def tan_p_abstractangle(x: AbstractAngle, /, **kw: Any) -> ABCQ:
 
     """
     return tan_p(convert(x, Quantity), **kw)
+
+
+# ==============================================================================
+
+
+if JAX_VERSION >= (0, 12, 1):  # pragma: no cover -- jax-version guard
+    # JAX 0.12.1 added `sinpi_p`, `cospi_p` and `tanpi_p` (``sin(pi * x)`` etc.),
+    # which e.g. `jax.scipy.special.betaln` now uses. Without these rules `quax`
+    # falls through to materialising the operand, which `AbstractQuantity`
+    # refuses. The operand is read as in `sin_p`, so ``sinpi(x)`` is
+    # ``sin(pi * x)`` for an angle too.
+
+    @quax.register(lax.sinpi_p)
+    def sinpi_p(x: ABCQ, /, **kw: Any) -> ABCQ:
+        """Sine of ``pi`` times a quantity: ``sinpi(50 %)`` is ``sin(pi / 2)``."""
+        return _as_dimensionless_like(x, lax.sinpi_p.bind(_to_val_rad_or_one(x), **kw))
+
+    @quax.register(lax.cospi_p)
+    def cospi_p(x: ABCQ, /, **kw: Any) -> ABCQ:
+        """Cosine of ``pi`` times a quantity: ``cospi(50 %)`` is ``cos(pi / 2)``."""
+        return _as_dimensionless_like(x, lax.cospi_p.bind(_to_val_rad_or_one(x), **kw))
+
+    @quax.register(lax.tanpi_p)
+    def tanpi_p(x: ABCQ, /, **kw: Any) -> ABCQ:
+        """Tangent of ``pi`` times a quantity: ``tanpi(25 %)`` is ``tan(pi / 4)``."""
+        return _as_dimensionless_like(x, lax.tanpi_p.bind(_to_val_rad_or_one(x), **kw))
 
 
 # ==============================================================================
