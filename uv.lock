@@ -3300,7 +3300,7 @@ wheels = [
 
 [[package]]
 name = "quax"
-version = "0.4.6"
+version = "0.5.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "equinox" },
@@ -3309,9 +3309,9 @@ dependencies = [
     { name = "packaging" },
     { name = "plum-dispatch" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/7e/ca/22d024bf70badc86c9c31f37f7f5bd4afb97ff4bc82cb95c802676c4915f/quax-0.4.6.tar.gz", hash = "sha256:994f0a8ae909c33c729adca07921b78314b5fd9d71aa9b4f135e9e409a192bae", size = 216040, upload-time = "2026-10-20T01:06:18.985Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/1a/42/0064488933075f603e3c158fae6c28f95fc45ed346da6b9ccec53b433849/quax-0.5.0.tar.gz", hash = "sha256:dd795ec9f9f0c38eb8127cbb2b361ca47e951b6ca425c1e90b67250aa7eaf5a5", size = 543809, upload-time = "2026-12-24T03:05:21.659Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/21/09/dede1ec41c0f89fd128c65e7690a9e6112e63166c424287600e8a54a45bd/quax-0.4.6-py3-none-any.whl", hash = "sha256:123dffe5fb5fe6784d9e75879da7409b8b73d691babb094c43f5945d57c830e1", size = 61767, upload-time = "2026-10-20T01:06:17.207Z" },
+    { url = "https://files.pythonhosted.org/packages/42/2c/844446bce4f31fff8c9a612b97b728a3e50c763e3b01961c8767b4e55a96/quax-0.5.0-py3-none-any.whl", hash = "sha256:b0c894e7e3d52aabb5fc88da2dbd4791ff375da6dd02daaa9840e2c55f51e3fa", size = 107448, upload-time = "2026-12-24T03:05:20.434Z" },
 ]
 
 [[package]]
@@ -4355,7 +4355,7 @@ requires-dist = [
     { name = "optional-dependencies", specifier = ">=0.4.1" },
     { name = "plum-dispatch", specifier = ">=2.7.0,!=2.10.0" },
     { name = "plum-dispatch", marker = "python_full_version >= '3.14'", specifier = ">=2.9.0" },
-    { name = "quax", specifier = ">=0.4.6" },
+    { name = "quax", specifier = ">=0.5.0" },
     { name = "quax-blocks", specifier = ">=0.5.0" },
     { name = "quaxed", specifier = ">=0.10.6" },
     { name = "traitlets", specifier = ">=5.0.0" },
@@ -4416,7 +4416,7 @@ dev = [
     { name = "pytest-mpl", specifier = ">=0.17.0" },
     { name = "pytest-xdist", specifier = ">=3.6.1" },
     { name = "pytz", specifier = ">=2024.2" },
-    { name = "quax", specifier = ">=0.4.6" },
+    { name = "quax", specifier = ">=0.5.0" },
     { name = "sphinx", specifier = ">=7.0" },
     { name = "sphinx-autobuild", specifier = ">=2024.9.3" },
     { name = "sphinx-autodoc-typehints", specifier = ">=3.0.0" },
@@ -4449,7 +4449,7 @@ docs = [
     { name = "myst-nb", specifier = ">=1.1.2" },
     { name = "myst-parser", specifier = ">=0.13" },
     { name = "pytz", specifier = ">=2024.2" },
-    { name = "quax", specifier = ">=0.4.6" },
+    { name = "quax", specifier = ">=0.5.0" },
     { name = "sphinx", specifier = ">=7.0" },
     { name = "sphinx-autobuild", specifier = ">=2024.9.3" },
     { name = "sphinx-autodoc-typehints", specifier = ">=3.0.0" },
@@ -4780,7 +4780,7 @@ test = [
     { name = "pytest-env", specifier = ">=1.1.5" },
     { name = "pytest-github-actions-annotate-failures", specifier = ">=0.3.0" },
     { name = "pytest-xdist", specifier = ">=3.6.1" },
-    { name = "quax", specifier = ">=0.4.6" },
+    { name = "quax", specifier = ">=0.5.0" },
     { name = "sybil", extras = ["pytest"], specifier = ">=9.2.0" },
 ]
 
@@ -4849,7 +4849,7 @@ requires-dist = [
     { name = "equinox", specifier = ">=0.11.8" },
     { name = "jaxtyping", specifier = ">=0.2.34" },
     { name = "plum-dispatch", specifier = ">=2.5.7,!=2.10.0" },
-    { name = "quax", specifier = ">=0.4.6" },
+    { name = "quax", specifier = ">=0.5.0" },
     { name = "unxt", editable = "." },
     { name = "wadler-lindig-parts", specifier = ">=0.4.0" },
 ]

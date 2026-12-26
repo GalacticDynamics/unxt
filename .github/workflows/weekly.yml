@@ -79,10 +79,10 @@ jobs:
           uv sync --no-default-groups --extra all --group test-all --group
           test-ecosystem --upgrade
 
-      # Not in the `test-ecosystem` group: dwax needs quax>=0.5 and jax>=0.10.2,
-      # and the lockfile is shared, so listing it there would lift the locked
-      # quax and jax for every other CI job too. Move it into the group once
-      # unxt's own floors reach those.
+      # Not in the `test-ecosystem` group: dwax needs jax>=0.10.2, and the
+      # lockfile is shared, so listing it there would lift the locked jax for
+      # every other CI job too. Move it into the group once the locked jax
+      # reaches that.
       - name: Install dwax
         run: uv pip install "dwax>=0.1.0"
 
