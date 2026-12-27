@@ -8,6 +8,7 @@ __all__ = (
     "AbstractUnxtConfig",
     "QuantityReprConfig",
     "QuantityStrConfig",
+    "RuntimeChecksConfig",
     "UnxtConfig",
     "config",
 )
@@ -22,7 +23,8 @@ from pathlib import Path
 from types import TracebackType
 from typing import Any, ClassVar, Final
 
-from traitlets import Bool, Enum, TraitError, Union, default
+import jax
+from traitlets import Bool, Enum, TraitError, Union, default, observe
 from traitlets.config import Config, Configurable, SingletonConfigurable
 from traitlets.traitlets import Int
 
@@ -79,6 +81,9 @@ class LocalConfigurable(Configurable):
                     return overrides[name]
 
         return obj_getattr(self, name)
+
+    def _on_override(self) -> None:
+        """React to an override that starts or ends; does nothing by default."""
 
     def override(
         self, cfg: Config | None = None, /, **kwargs: Any
@@ -213,6 +218,7 @@ class _NestedConfigContext:
 
         # Push overrides onto the stack
         self.config._local.stack.append(self.overrides)  # noqa: SLF001
+        self.config._on_override()  # noqa: SLF001
         return self.config
 
     def __exit__(
@@ -225,6 +231,7 @@ class _NestedConfigContext:
         # Pop overrides from the stack
         if hasattr(self.config._local, "stack") and self.config._local.stack:  # noqa: SLF001
             self.config._local.stack.pop()  # noqa: SLF001
+            self.config._on_override()  # noqa: SLF001
 
 
 # ============================================================================
@@ -358,6 +365,61 @@ class QuantityStrConfig(AbstractQuantityDisplayConfig):
 
 
 # ============================================================================
+# Run-time checks
+
+
+class RuntimeChecksConfig(LocalConfigurable):
+    """What to do if a value fails a check that must wait until run time.
+
+    Under `jax.jit` the value of an argument is not known, so for example
+    ``u.Q(x, "m") > y``, which needs a ``y`` of 0 or infinity, is checked when the
+    compiled function runs.
+
+    Attributes
+    ----------
+    on_error : Literal["raise", "nan"]
+        - "raise": Raise an error. JAX needs a host callback for this, and
+          `jax.export` cannot export a function with one.
+        - "nan": Continue with NaN, which `jax.export` can export. A comparison
+          with NaN is `False`, except ``!=``.
+
+        Default: "raise"
+
+    Notes
+    -----
+    The check is part of the compiled function. So that no function keeps the
+    check of the other mode, a change of ``on_error`` clears JAX's caches, and JAX
+    compiles each function again. The caches are shared by all threads, so do not
+    change ``on_error`` while another thread compiles.
+
+    Examples
+    --------
+    >>> import jax
+    >>> import jax.numpy as jnp
+    >>> import unxt as u
+    >>> with u.config.runtime_checks.override(on_error="nan"):
+    ...     jax.jit(lambda x, y: x > y)(u.Q(1.0, "m"), jnp.array([0.0, 0.5]))
+    Quantity(Array([False, False], dtype=bool), unit='')
+
+    """
+
+    on_error: ClassVar[object] = Enum(
+        ("raise", "nan"),
+        default_value="raise",
+        help="Raise an error, or continue with NaN so `jax.export` works",
+    ).tag(config=True)
+
+    _compiled_with: str = "raise"
+
+    @observe("on_error")
+    def _on_override(self, _: Any = None) -> None:
+        """Clear JAX's caches if the mode is not the one they were made with."""
+        if self.on_error != self._compiled_with:
+            self._compiled_with = self.on_error
+            jax.clear_caches()
+
+
+# ============================================================================
 # Unxt configuration
 
 
@@ -448,16 +510,17 @@ class AbstractUnxtConfig:
 
 
 class UnxtConfig(AbstractUnxtConfig, SingletonConfigurable):
-    """Configuration for unxt display and printing options.
+    """Configuration for unxt.
 
     This is a singleton configuration object that controls how quantities
-    and other objects are displayed.
+    and other objects are displayed, and what a failed run-time check does.
 
     The config uses a hierarchical structure with separate config objects
     for different components:
 
     - ``quantity_repr``: Configuration for Quantity.__repr__()
     - ``quantity_str``: Configuration for Quantity.__str__()
+    - ``runtime_checks``: What to do if a check fails in a compiled function
 
     The config can be used as a context manager for temporary, thread-local
     configuration changes that are automatically restored on exit.
@@ -493,8 +556,16 @@ class UnxtConfig(AbstractUnxtConfig, SingletonConfigurable):
     """
 
     # Configurable classes that are part of this config hierarchy
-    classes: ClassVar[list[type]] = [QuantityReprConfig, QuantityStrConfig]
-    _override_sections: ClassVar[tuple[str, ...]] = ("quantity_repr", "quantity_str")
+    classes: ClassVar[list[type]] = [
+        QuantityReprConfig,
+        QuantityStrConfig,
+        RuntimeChecksConfig,
+    ]
+    _override_sections: ClassVar[tuple[str, ...]] = (
+        "quantity_repr",
+        "quantity_str",
+        "runtime_checks",
+    )
 
     def __init__(self, **kwargs: Any) -> None:
         """Initialize UnxtConfig with nested config instances."""
@@ -502,6 +573,7 @@ class UnxtConfig(AbstractUnxtConfig, SingletonConfigurable):
         # Initialize child configs with parent config for inheritance
         self.quantity_repr = QuantityReprConfig(config=self.config, parent=self)
         self.quantity_str = QuantityStrConfig(config=self.config, parent=self)
+        self.runtime_checks = RuntimeChecksConfig(config=self.config, parent=self)
 
     def reload(self) -> bool:
         """Re-read configuration from the nearest project ``pyproject.toml``.
@@ -584,6 +656,7 @@ def _find_pyproject(start: Path, /) -> Path | None:
 _TOML_PATH_TO_CONFIG_CLASS: Final = {
     ("quantity", "repr"): "QuantityReprConfig",
     ("quantity", "str"): "QuantityStrConfig",
+    ("runtime_checks",): "RuntimeChecksConfig",
 }
 
 

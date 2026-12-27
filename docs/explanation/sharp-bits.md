@@ -114,7 +114,7 @@ assert abs(m1 - m2) < u.Q(1.5, "mag")
 
 ## `frexp` and `ldexp` are unsupported on dimensionful quantities
 
-`jnp.frexp` and `jnp.ldexp` work on dimensionless quantities but raise on dimensionful ones, with an error about a bitwise `and` you never wrote:
+`jnp.frexp` and `jnp.ldexp` work on dimensionless quantities but raise on dimensionful ones, with an error about a comparison or a bitwise `and` you never wrote:
 
 ```{code-block} python
 >>> import quaxed.numpy as jnp
@@ -123,9 +123,9 @@ assert abs(m1 - m2) < u.Q(1.5, "mag")
 >>> q = u.Q([1.5, 1000.0], "m")
 >>> try:
 ...     jnp.frexp(q)
-... except ValueError as e:
+... except RuntimeError as e:
 ...     print(e)
-bitwise/logical and requires unscaled dimensionless quantities, got units 'm' and ''
+Cannot compare Q(x, m) < y (except for y=0 or +/-inf).
 ```
 
 JAX implements both with float bit tricks: bitcast to an integer, shift and mask out the exponent field, subtract the bias, and compare against the smallest normal number. `quax` hands `unxt` those primitives one at a time, with no record that they add up to `frexp`. Subtracting a raw integer from unit-tagged bits, or comparing a dimensionful value against a raw finite threshold, is exactly what `unxt` refuses, and allowing it at the primitive level would weaken unit checking everywhere. (`signbit`, `copysign` and `spacing` use bit tricks too, but only unit-independent ones, so those work.)

@@ -5,9 +5,11 @@ Copyright (c) 2023 Galactic Dynamics. All rights reserved.
 
 __all__: tuple[str, ...] = ()
 
-from typing import Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
+import equinox as eqx
 import jax
+import jax.numpy as jnp
 import numpy as np
 from jax import dtypes, lax
 from jax.extend import core as jex_core
@@ -15,6 +17,8 @@ from jax.numpy import dtype as DType  # noqa: N812
 from jaxtyping import ArrayLike
 
 import quaxed.lax as qlax
+
+from unxt._src.config import config
 
 
 @runtime_checkable
@@ -116,3 +120,38 @@ def known_value(x: ArrayLike, /) -> np.ndarray | None:
         if source is not None and source.ndim == 0:
             return np.full(x.shape, source, dtype=x.dtype)
     return None
+
+
+def error_if_else_nan(
+    x: ArrayLike, pred: Any, msg: str, /, *, keep_dtype: bool = False
+) -> ArrayLike:
+    """Return ``x``, or raise an error if ``pred`` is true.
+
+    If ``pred`` is known only at run time, this uses a host callback, which
+    `jax.export` cannot export. With ``config.runtime_checks.on_error = "nan"``
+    the result is NaN instead. An integer ``x`` then becomes a float, unless
+    ``keep_dtype``, when the result is the largest integer.
+
+    >>> import unxt as u
+    >>> func = jax.jit(lambda x: error_if_else_nan(x, x > 1, "too big"))
+    >>> with u.config.runtime_checks.override(on_error="nan"):
+    ...     func(2.0)
+    Array(nan, dtype=float32)
+
+    """
+    if not isinstance(pred, jax.core.Tracer):
+        # Inside ``jax.ensure_compile_time_eval()`` JAX runs the callback in the
+        # untaken branch of the ``lax.cond`` that ``eqx.error_if`` builds, so a
+        # False predicate would raise. NumPyro checks distribution parameters in
+        # that context.
+        if not np.any(pred):
+            return x
+        if isinstance(x, jax.core.Tracer):
+            pred = True  # a Python bool raises now, not at run time
+        return eqx.error_if(x, pred, msg)
+    if config.runtime_checks.on_error == "raise":
+        return eqx.error_if(x, pred, msg)
+    x = jnp.asarray(x)
+    if not keep_dtype:
+        x = x.astype(jnp.result_type(x, 0.0))
+    return eqx.error_if(x, pred, msg, on_error="nan")

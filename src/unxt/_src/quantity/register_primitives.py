@@ -7,7 +7,6 @@ from functools import partial
 from math import prod
 from typing import Any, Literal, SupportsIndex, TypeAlias, overload
 
-import equinox as eqx
 import jax
 import jax.tree as jt
 import numpy as np
@@ -42,7 +41,12 @@ from .quantity import Q, Quantity
 from .static_quantity import StaticQuantity
 from .value import StaticValue
 from unxt._src.units import AbstractUnit
-from unxt._src.utils import promote_dtypes, promote_dtypes_if_needed
+from unxt._src.utils import (
+    error_if_else_nan,
+    known_value,
+    promote_dtypes,
+    promote_dtypes_if_needed,
+)
 
 # JAX can bind axis params as NumPy integers (e.g. ``(np.int64(1),)``), not only
 # ``int``; ``SupportsIndex`` admits both.
@@ -184,29 +188,20 @@ def _value_vs_raw(q: ABCQ) -> ArrayLike:
     return ustrip(one if is_unit_convertible(one, q.unit) else q.unit, q)
 
 
-def _unit_independent(v: ArrayLike) -> Array:
+def _unit_independent(v: ArrayLike) -> Array | np.bool:
     """Whether every element of raw ``v`` is 0 or +/-inf.
 
     Only these raw values mean the same in every unit (``0 m == 0 km``,
     ``inf m == inf km``), so only they can be compared with a dimensionful
     quantity.
+
+    For a constant, such as the 0 in ``q > 0``, this is known even under
+    `jax.jit`, so the comparison needs no run-time check.
     """
+    if (known := known_value(v)) is not None:
+        return np.all((known == 0) | np.isinf(known))
     v = jnp.asarray(v)
     return jnp.all((v == 0) | jnp.isinf(v))
-
-
-def _error_if(x: Any, pred: ArrayLike, msg: str, /) -> Any:
-    """``eqx.error_if``, skipped when ``pred`` is concretely False.
-
-    Inside ``jax.ensure_compile_time_eval()`` JAX runs the ``pure_callback`` in
-    the untaken branch of the ``lax.cond`` that ``eqx.error_if`` builds, so a
-    False predicate raised anyway. NumPyro checks distribution parameters in
-    that context. A True or traced predicate still goes through
-    ``eqx.error_if``, so the raised error is unchanged.
-    """
-    if not isinstance(pred, jax.core.Tracer) and not np.any(pred):
-        return x
-    return eqx.error_if(x, pred, msg)
 
 
 def _reduce_ratio(x: ABCQ, /) -> ABCQ:
@@ -2528,7 +2523,7 @@ def eq_p_qq(x: ABCQ, y: ABCQ) -> ABCQ:
 
     """
     xv = ustrip(x)
-    xv = _error_if(  # TODO: customize Exception type
+    xv = error_if_else_nan(  # TODO: customize Exception type
         xv,
         not is_unit_convertible(x.unit, y.unit),
         f"Cannot compare Q(x, {x.unit}) == Q(y, {y.unit}).",
@@ -2566,12 +2561,12 @@ def eq_p_vq(x: ArrayLike, y: ABCQ, /) -> ABCQ:
 
     """
     yv = _value_vs_raw(y)
-    yv = _error_if(  # TODO: customize Exception type
+    yv = error_if_else_nan(  # TODO: customize Exception type
         yv,
-        not is_unit_convertible(one, y.unit) and jnp.logical_not(_unit_independent(x)),
+        not is_unit_convertible(one, y.unit) and ~_unit_independent(x),
         f"Cannot compare x == Q(y, {y.unit}) (except for x=0 or +/-inf).",
     )
-    return _as_dimensionless_like(y, _exact(np.equal, lax.eq, x, yv))
+    return _as_dimensionless_like(y, _exact(np.equal, jnp.equal, x, yv))
 
 
 @quax.register(lax.eq_p)
@@ -2625,12 +2620,12 @@ def eq_p_aqv(x: ABCQ, y: ArrayLike, /) -> ABCQ:
 
     """
     xv = _value_vs_raw(x)
-    xv = _error_if(  # TODO: customize Exception type
+    xv = error_if_else_nan(  # TODO: customize Exception type
         xv,
-        not is_unit_convertible(one, x.unit) and jnp.logical_not(_unit_independent(y)),
+        not is_unit_convertible(one, x.unit) and ~_unit_independent(y),
         f"Cannot compare Q(x, {x.unit}) == y (except for y=0 or +/-inf).",
     )
-    return _as_dimensionless_like(x, _exact(np.equal, lax.eq, xv, y))
+    return _as_dimensionless_like(x, _exact(np.equal, jnp.equal, xv, y))
 
 
 # ==============================================================================
@@ -2919,7 +2914,7 @@ def ge_p_qq(x: ABCQ, y: ABCQ) -> ABCQ:
 
     """
     xv = ustrip(x)
-    xv = _error_if(  # TODO: customize Exception type
+    xv = error_if_else_nan(  # TODO: customize Exception type
         xv,
         not is_unit_convertible(x.unit, y.unit),
         f"Cannot compare Q(x, {x.unit}) >= Q(y, {y.unit}).",
@@ -2957,12 +2952,12 @@ def ge_p_vq(x: ArrayLike, y: ABCQ, /) -> ABCQ:
 
     """
     yv = _value_vs_raw(y)
-    yv = _error_if(  # TODO: customize Exception type
+    yv = error_if_else_nan(  # TODO: customize Exception type
         yv,
-        not is_unit_convertible(one, y.unit) and jnp.logical_not(_unit_independent(x)),
+        not is_unit_convertible(one, y.unit) and ~_unit_independent(x),
         f"Cannot compare x >= Q(y, {y.unit}) (except for x=0 or +/-inf).",
     )
-    return _as_dimensionless_like(y, _exact(np.greater_equal, lax.ge, x, yv))
+    return _as_dimensionless_like(y, _exact(np.greater_equal, jnp.greater_equal, x, yv))
 
 
 @quax.register(lax.ge_p)
@@ -2993,12 +2988,12 @@ def ge_p_qv(x: ABCQ, y: ArrayLike, /) -> ABCQ:
 
     """
     xv = _value_vs_raw(x)
-    xv = _error_if(  # TODO: customize Exception type
+    xv = error_if_else_nan(  # TODO: customize Exception type
         xv,
-        not is_unit_convertible(one, x.unit) and jnp.logical_not(_unit_independent(y)),
+        not is_unit_convertible(one, x.unit) and ~_unit_independent(y),
         f"Cannot compare Q(x, {x.unit}) >= y (except for y=0 or +/-inf).",
     )
-    return _as_dimensionless_like(x, _exact(np.greater_equal, lax.ge, xv, y))
+    return _as_dimensionless_like(x, _exact(np.greater_equal, jnp.greater_equal, xv, y))
 
 
 # ==============================================================================
@@ -3024,7 +3019,7 @@ def gt_p_qq(x: ABCQ, y: ABCQ) -> ABCQ:
 
     """
     xv = ustrip(x)
-    xv = _error_if(  # TODO: customize Exception type
+    xv = error_if_else_nan(  # TODO: customize Exception type
         xv,
         not is_unit_convertible(x.unit, y.unit),
         f"Cannot compare Q(x, {x.unit}) > Q(y, {y.unit}).",
@@ -3062,12 +3057,12 @@ def gt_p_vq(x: ArrayLike, y: ABCQ) -> ABCQ:
 
     """
     yv = _value_vs_raw(y)
-    yv = _error_if(  # TODO: customize Exception type
+    yv = error_if_else_nan(  # TODO: customize Exception type
         yv,
-        not is_unit_convertible(one, y.unit) and jnp.logical_not(_unit_independent(x)),
+        not is_unit_convertible(one, y.unit) and ~_unit_independent(x),
         f"Cannot compare x > Q(y, {y.unit}) (except for x=0 or +/-inf).",
     )
-    return _as_dimensionless_like(y, _exact(np.greater, lax.gt, x, yv))
+    return _as_dimensionless_like(y, _exact(np.greater, jnp.greater, x, yv))
 
 
 @quax.register(lax.gt_p)
@@ -3098,12 +3093,12 @@ def gt_p_qv(x: ABCQ, y: ArrayLike) -> ABCQ:
 
     """
     xv = _value_vs_raw(x)
-    xv = _error_if(  # TODO: customize Exception type
+    xv = error_if_else_nan(  # TODO: customize Exception type
         xv,
-        not is_unit_convertible(one, x.unit) and jnp.logical_not(_unit_independent(y)),
+        not is_unit_convertible(one, x.unit) and ~_unit_independent(y),
         f"Cannot compare Q(x, {x.unit}) > y (except for y=0 or +/-inf).",
     )
-    return _as_dimensionless_like(x, _exact(np.greater, lax.gt, xv, y))
+    return _as_dimensionless_like(x, _exact(np.greater, jnp.greater, xv, y))
 
 
 # ==============================================================================
@@ -3285,7 +3280,7 @@ def le_p_qq(x: ABCQ, y: ABCQ, /) -> ABCQ:
 
     """
     xv = ustrip(x)
-    xv = _error_if(  # TODO: customize Exception type
+    xv = error_if_else_nan(  # TODO: customize Exception type
         xv,
         not is_unit_convertible(x.unit, y.unit),
         f"Cannot compare Q(x, {x.unit}) <= Q(y, {y.unit}).",
@@ -3323,12 +3318,12 @@ def le_p_vq(x: ArrayLike, y: ABCQ, /) -> ABCQ:
 
     """
     yv = _value_vs_raw(y)
-    yv = _error_if(  # TODO: customize Exception type
+    yv = error_if_else_nan(  # TODO: customize Exception type
         yv,
-        not is_unit_convertible(one, y.unit) and jnp.logical_not(_unit_independent(x)),
+        not is_unit_convertible(one, y.unit) and ~_unit_independent(x),
         f"Cannot compare x <= Q(y, {y.unit}) (except for x=0 or +/-inf).",
     )
-    return _as_dimensionless_like(y, _exact(np.less_equal, lax.le, x, yv))
+    return _as_dimensionless_like(y, _exact(np.less_equal, jnp.less_equal, x, yv))
 
 
 @quax.register(lax.le_p)
@@ -3359,12 +3354,12 @@ def le_p_qv(x: ABCQ, y: ArrayLike, /) -> ABCQ:
 
     """
     xv = _value_vs_raw(x)
-    xv = _error_if(  # TODO: customize Exception type
+    xv = error_if_else_nan(  # TODO: customize Exception type
         xv,
-        not is_unit_convertible(one, x.unit) and jnp.logical_not(_unit_independent(y)),
+        not is_unit_convertible(one, x.unit) and ~_unit_independent(y),
         f"Cannot compare Q(x, {x.unit}) <= y (except for y=0 or +/-inf).",
     )
-    return _as_dimensionless_like(x, _exact(np.less_equal, lax.le, xv, y))
+    return _as_dimensionless_like(x, _exact(np.less_equal, jnp.less_equal, xv, y))
 
 
 # ==============================================================================
@@ -3515,7 +3510,7 @@ def le_to_p_qq(x: ABCQ, y: ABCQ, /) -> ABCQ:
 
     """
     xv = ustrip(x)
-    xv = _error_if(  # TODO: customize Exception type
+    xv = error_if_else_nan(  # TODO: customize Exception type
         xv,
         not is_unit_convertible(x.unit, y.unit),
         f"Cannot compare Q(x, {x.unit}) <= Q(y, {y.unit}).",
@@ -3574,7 +3569,7 @@ def lt_p_qq(x: ABCQ, y: ABCQ, /) -> ABCQ:
     """
     # Check if the units are convertible.
     xv = ustrip(x)
-    xv = _error_if(  # TODO: customize Exception type
+    xv = error_if_else_nan(  # TODO: customize Exception type
         xv,
         not is_unit_convertible(x.unit, y.unit),
         f"Cannot compare Q(x, {x.unit}) < Q(y, {y.unit}).",
@@ -3634,9 +3629,9 @@ def lt_p_vq(x: ArrayLike, y: ABCQ, /) -> ABCQ:
 
     """
     yv = _value_vs_raw(y)
-    yv = _error_if(  # TODO: customize Exception type
+    yv = error_if_else_nan(  # TODO: customize Exception type
         yv,
-        not is_unit_convertible(one, y.unit) and jnp.logical_not(_unit_independent(x)),
+        not is_unit_convertible(one, y.unit) and ~_unit_independent(x),
         f"Cannot compare x < Q(y, {y.unit}) (except for x=0 or +/-inf).",
     )
     return _as_dimensionless_like(y, _exact(np.less, jnp.less, x, yv))
@@ -3694,9 +3689,9 @@ def lt_p_qv(x: ABCQ, y: ArrayLike, /) -> ABCQ:
 
     """
     xv = _value_vs_raw(x)
-    xv = _error_if(  # TODO: customize Exception type
+    xv = error_if_else_nan(  # TODO: customize Exception type
         xv,
-        not is_unit_convertible(one, x.unit) and jnp.logical_not(_unit_independent(y)),
+        not is_unit_convertible(one, x.unit) and ~_unit_independent(y),
         f"Cannot compare Q(x, {x.unit}) < y (except for y=0 or +/-inf).",
     )
     return _as_dimensionless_like(x, _exact(np.less, jnp.less, xv, y))
@@ -3723,7 +3718,7 @@ def lt_to_p_qq(x: ABCQ, y: ABCQ, /) -> ABCQ:
 
     """
     xv = ustrip(x)
-    xv = _error_if(  # TODO: customize Exception type
+    xv = error_if_else_nan(  # TODO: customize Exception type
         xv,
         not is_unit_convertible(x.unit, y.unit),
         f"Cannot compare Q(x, {x.unit}) < Q(y, {y.unit}).",
@@ -4174,9 +4169,9 @@ def ne_p_vq(x: ArrayLike, y: ABCQ, /) -> ABCQ:
 
     """
     yv = _value_vs_raw(y)
-    yv = _error_if(  # TODO: customize Exception type
+    yv = error_if_else_nan(  # TODO: customize Exception type
         yv,
-        not is_unit_convertible(one, y.unit) and jnp.logical_not(_unit_independent(x)),
+        not is_unit_convertible(one, y.unit) and ~_unit_independent(x),
         f"Cannot compare x != Q(y, {y.unit}) (except for x=0 or +/-inf).",
     )
     return _as_dimensionless_like(y, _exact(np.not_equal, jnp.not_equal, x, yv))
@@ -4219,9 +4214,9 @@ def ne_p_qv(x: ABCQ, y: ArrayLike, /) -> ABCQ:
 
     """
     xv = _value_vs_raw(x)
-    xv = _error_if(  # TODO: customize Exception type
+    xv = error_if_else_nan(  # TODO: customize Exception type
         xv,
-        not is_unit_convertible(one, x.unit) and jnp.logical_not(_unit_independent(y)),
+        not is_unit_convertible(one, x.unit) and ~_unit_independent(y),
         f"Cannot compare Q(x, {x.unit}) != y (except for y=0 or +/-inf).",
     )
     return _as_dimensionless_like(x, _exact(np.not_equal, jnp.not_equal, xv, y))
@@ -4302,9 +4297,9 @@ def nextafter_p_qv(x1: ABCQ, x2: ArrayLike, /) -> ABCQ:
     if is_unit_convertible(one, x1.unit):
         x2v = ustrip(x1.unit, Q(x2, one))
     else:
-        x2v = _error_if(  # TODO: customize Exception type
+        x2v = error_if_else_nan(  # TODO: customize Exception type
             x2,
-            jnp.logical_not(_unit_independent(x2)),
+            ~_unit_independent(x2),
             f"Cannot nextafter Q(x, {x1.unit}) toward y (except for y=0 or +/-inf).",
         )
     return revalue(x1, lax.nextafter(ustrip(x1), x2v))
@@ -4501,13 +4496,15 @@ def pad_p_array_padding(
 
     """
     # Convert padding_value to array to ensure it has dtype
+    known = known_value(padding_value)
     pad_val = jnp.asarray(padding_value)
 
     # Check that padding_value is zero everywhere
-    pad_val = _error_if(
+    pad_val = error_if_else_nan(
         pad_val,
-        jnp.logical_not(jnp.all(jnp.equal(pad_val, 0))),
+        jnp.any(pad_val != 0) if known is None else np.any(known != 0),
         "Array padding values must be zero everywhere",
+        keep_dtype=True,
     )
 
     op_val = ustrip(operand)  # Promote dtypes to ensure compatibility
