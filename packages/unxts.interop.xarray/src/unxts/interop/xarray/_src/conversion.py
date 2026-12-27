@@ -10,7 +10,7 @@ __all__ = (
     "strip_units",
 )
 
-from collections.abc import Hashable, Mapping
+from collections.abc import Container, Hashable, Mapping
 from typing import Any, Final
 
 from plum import dispatch
@@ -21,6 +21,37 @@ from unxt.quantity import AllowValue, convert_to_quantity_value
 
 # Name of the attribute used to store units
 UNIT_ATTR: Final = "units"
+
+
+#: Spellings of degrees that the CF conventions require for latitude and
+#: longitude, and that astropy cannot parse.
+_CF_DEGREES: Final = frozenset(
+    f"{degree}{sep}{direction}"
+    for degree in ("degree", "degrees")
+    for sep, direction in (
+        ("_", "north"),
+        ("_", "east"),
+        ("_", "N"),
+        ("_", "E"),
+        ("", "N"),
+        ("", "E"),
+    )
+)
+
+
+def _parse_unit_attr(name: Hashable, value: Any, /) -> u.AbstractUnit:
+    """Parse a ``units`` attribute, naming the variable if that fails."""
+    if isinstance(value, str) and value in _CF_DEGREES:
+        return u.unit("deg")
+    try:
+        return u.unit(value)
+    except (TypeError, ValueError) as e:
+        where = "the data" if name is None else repr(name)
+        msg = (
+            f"cannot parse the {UNIT_ATTR!r} attribute {value!r} of {where}. Pass "
+            "its unit to `quantify` to override the attribute, or None to skip it."
+        )
+        raise ValueError(msg) from e
 
 
 def _array_attach_units(
@@ -116,13 +147,17 @@ def _consume_unit_attrs(obj: DataArray | Dataset, /) -> None:
 
 
 @dispatch
-def extract_unit_attributes(obj: DataArray, /) -> dict[Hashable, u.AbstractUnit | None]:
+def extract_unit_attributes(
+    obj: DataArray, /, *, skip: Container[Hashable] = ()
+) -> dict[Hashable, u.AbstractUnit | None]:
     """Extract unit attributes from a DataArray.
 
     Parameters
     ----------
     obj : DataArray
         The DataArray to extract unit attributes from.
+    skip : Container[Hashable], optional
+        Names whose attribute is not read.
 
     Returns
     -------
@@ -143,25 +178,29 @@ def extract_unit_attributes(obj: DataArray, /) -> dict[Hashable, u.AbstractUnit 
     units: dict[Hashable, u.AbstractUnit | None] = {}
 
     # For DataArray, use None as the key for the data variable
-    if (v := obj.attrs.get(UNIT_ATTR)) is not None:
-        units[None] = u.unit(v)
+    if None not in skip and (v := obj.attrs.get(UNIT_ATTR)) is not None:
+        units[None] = _parse_unit_attr(None, v)
 
     # Extract from coordinates
     for name, coord in obj.coords.items():
-        if (v := coord.attrs.get(UNIT_ATTR)) is not None:
-            units[name] = u.unit(v)
+        if name not in skip and (v := coord.attrs.get(UNIT_ATTR)) is not None:
+            units[name] = _parse_unit_attr(name, v)
 
     return units
 
 
 @dispatch
-def extract_unit_attributes(obj: Dataset, /) -> dict[Hashable, u.AbstractUnit | None]:
+def extract_unit_attributes(
+    obj: Dataset, /, *, skip: Container[Hashable] = ()
+) -> dict[Hashable, u.AbstractUnit | None]:
     """Extract unit attributes from a Dataset.
 
     Parameters
     ----------
     obj : Dataset
         The Dataset to extract unit attributes from.
+    skip : Container[Hashable], optional
+        Names whose attribute is not read.
 
     Returns
     -------
@@ -182,14 +221,14 @@ def extract_unit_attributes(obj: Dataset, /) -> dict[Hashable, u.AbstractUnit | 
 
     # Extract from all variables (data and coords)
     for name, var in obj.variables.items():
-        if (v := var.attrs.get(UNIT_ATTR)) is not None:
-            units[name] = u.unit(v)
+        if name not in skip and (v := var.attrs.get(UNIT_ATTR)) is not None:
+            units[name] = _parse_unit_attr(name, v)
 
     return units
 
 
 @dispatch
-def extract_unit_attributes(obj: object, /) -> dict:
+def extract_unit_attributes(obj: object, /, **_: Any) -> dict:
     msg = f"Cannot extract unit attributes from type: {type(obj)}"
     raise TypeError(msg)
 
@@ -314,6 +353,40 @@ def _validate_units(
         raise TypeError(msg)
 
 
+def _can_hold_quantity(obj: DataArray | Dataset, name: Hashable, /) -> bool:
+    """Whether a coordinate can hold a `Quantity`.
+
+    One that backs an index (a *dimension* coordinate, or a level of a stacked
+    one) cannot: xarray builds the index by coercing to a plain array. Skipping
+    it is the same outcome xarray would reach anyway, but chosen here rather than
+    left to `Quantity.__array__` to discard silently. See "Dimension Coordinates
+    Cannot Hold Quantities" in the guide.
+    """
+    return obj.coords[name].dims != (name,) and name not in obj.xindexes
+
+
+def _with_data(
+    variables: Mapping[Hashable, Any], new: Mapping[Hashable, Any], /
+) -> dict[Hashable, Variable]:
+    """Return the variables named in ``new``, with that data.
+
+    ``Variable.copy`` keeps the encoding, and copies the attributes, which
+    `_consume_unit_attrs` relies on: it must not change the caller's object.
+    """
+    return {
+        name: variables[name].variable.copy(deep=False, data=data)
+        for name, data in new.items()
+    }
+
+
+def _replace_dataset(obj: Dataset, new: Mapping[Hashable, Any], /) -> Dataset:
+    """Return a copy of ``obj`` with the data in ``new``, keeping its indexes."""
+    variables = _with_data(obj, new)
+    coords = {k: v for k, v in variables.items() if k in obj.coords}
+    data_vars = {k: v for k, v in variables.items() if k not in obj.coords}
+    return obj.copy(deep=False).assign_coords(coords).assign(data_vars)
+
+
 @dispatch
 def attach_units(obj: DataArray, units: Mapping) -> DataArray:
     """Attach units to a DataArray's variables.
@@ -350,42 +423,14 @@ def attach_units(obj: DataArray, units: Mapping) -> DataArray:
     """
     _validate_units(units, {None} | set(obj.coords), "DataArray")
 
-    # Handle the data array itself (None key = the DataArray's own data)
-    data_unit = units.get(None)
-    new_data = _array_attach_units(obj.data, data_unit)
-
-    # Handle coordinates - need to preserve as Variable objects
-    new_coords = {}
-    for name, coord in obj.coords.items():
-        unit = units.get(name)
-        # Always build a fresh Variable with a copied attrs dict, even when no
-        # unit is attached. ``_consume_unit_attrs`` mutates the result's attrs
-        # in place, so reusing ``coord`` would be safe only for as long as the
-        # DataArray/Dataset constructor keeps copying coordinate attrs -- an
-        # xarray implementation detail, not a guarantee. Copying here makes
-        # non-mutation of the caller's object structural instead.
-        # A *dimension* coordinate (named like its own dimension) is backed by a
-        # `pandas.Index`, which xarray builds by coercing to a plain array. A
-        # Quantity there cannot survive, so do not attach one: skipping is the
-        # same outcome xarray would reach anyway, but chosen here rather than
-        # left to `Quantity.__array__` to discard silently. See "Dimension
-        # Coordinates Cannot Hold Quantities" in the guide.
-        is_dim_coord = coord.dims == (name,)
-        new_coords[name] = Variable(
-            coord.dims,
-            coord.data
-            if unit is None or is_dim_coord
-            else _array_attach_units(coord.data, unit),
-            dict(coord.attrs),
-        )
-
-    result = DataArray(
-        data=new_data,
-        coords=new_coords,
-        dims=obj.dims,
-        name=obj.name,
-        attrs=dict(obj.attrs),
-    )
+    new = {
+        name: _array_attach_units(obj.coords[name].data, unit)
+        for name, unit in units.items()
+        if name is not None and _can_hold_quantity(obj, name)
+    }
+    # The None key is the DataArray's own data.
+    data = _array_attach_units(obj.data, units.get(None))
+    result = obj.copy(deep=False, data=data).assign_coords(_with_data(obj.coords, new))
     _consume_unit_attrs(result)
     return result
 
@@ -409,38 +454,12 @@ def attach_units(obj: Dataset, units: Mapping) -> Dataset:
     """
     _validate_units(units, set(obj.data_vars) | set(obj.coords), "Dataset")
 
-    # Handle all variables in dataset
-    new_vars = {}
-    for name, var in obj.data_vars.items():
-        new_data = _array_attach_units(var.data, units.get(name))
-        new_vars[name] = (var.dims, new_data, dict(var.attrs))
-
-    # Handle coordinates
-    new_coords = {}
-    for name, coord in obj.coords.items():
-        unit = units.get(name)
-        # Always build a fresh Variable with a copied attrs dict, even when no
-        # unit is attached. ``_consume_unit_attrs`` mutates the result's attrs
-        # in place, so reusing ``coord`` would be safe only for as long as the
-        # DataArray/Dataset constructor keeps copying coordinate attrs -- an
-        # xarray implementation detail, not a guarantee. Copying here makes
-        # non-mutation of the caller's object structural instead.
-        # A *dimension* coordinate (named like its own dimension) is backed by a
-        # `pandas.Index`, which xarray builds by coercing to a plain array. A
-        # Quantity there cannot survive, so do not attach one: skipping is the
-        # same outcome xarray would reach anyway, but chosen here rather than
-        # left to `Quantity.__array__` to discard silently. See "Dimension
-        # Coordinates Cannot Hold Quantities" in the guide.
-        is_dim_coord = coord.dims == (name,)
-        new_coords[name] = Variable(
-            coord.dims,
-            coord.data
-            if unit is None or is_dim_coord
-            else _array_attach_units(coord.data, unit),
-            dict(coord.attrs),
-        )
-
-    result = Dataset(data_vars=new_vars, coords=new_coords, attrs=dict(obj.attrs))
+    new = {
+        name: _array_attach_units(obj[name].data, unit)
+        for name, unit in units.items()
+        if name in obj.data_vars or _can_hold_quantity(obj, name)
+    }
+    result = _replace_dataset(obj, new)
     _consume_unit_attrs(result)
     return result
 
@@ -478,22 +497,13 @@ def strip_units(obj: DataArray) -> DataArray:
     Array([1., 2.], dtype=float32)
 
     """
-    # Strip units from data
-    new_data = u.ustrip(AllowValue, obj.data)
-
-    # Strip units from coordinates
-    new_coords = {}
-    for name, coord in obj.coords.items():
-        new_coord_data = u.ustrip(AllowValue, coord.data)
-        new_coords[name] = Variable(coord.dims, new_coord_data, dict(coord.attrs))
-
-    return DataArray(
-        data=new_data,
-        coords=new_coords,
-        dims=obj.dims,
-        name=obj.name,
-        attrs=dict(obj.attrs),
-    )
+    new = {
+        name: u.ustrip(AllowValue, obj.coords[name].data)
+        for name in dict(extract_units(obj))
+        if name is not None
+    }
+    data = u.ustrip(AllowValue, obj.data)
+    return obj.copy(deep=False, data=data).assign_coords(_with_data(obj.coords, new))
 
 
 @dispatch
@@ -511,19 +521,10 @@ def strip_units(obj: Dataset) -> Dataset:
         New Dataset with plain arrays instead of Quantities.
 
     """
-    # Strip units from all variables
-    new_vars = {}
-    for name, var in obj.data_vars.items():
-        new_data = u.ustrip(AllowValue, var.data)
-        new_vars[name] = (var.dims, new_data, dict(var.attrs))
-
-    # Strip units from coordinates
-    new_coords = {}
-    for name, coord in obj.coords.items():
-        new_coord_data = u.ustrip(AllowValue, coord.data)
-        new_coords[name] = Variable(coord.dims, new_coord_data, dict(coord.attrs))
-
-    return Dataset(data_vars=new_vars, coords=new_coords, attrs=dict(obj.attrs))
+    new = {
+        name: u.ustrip(AllowValue, obj[name].data) for name in dict(extract_units(obj))
+    }
+    return _replace_dataset(obj, new)
 
 
 @dispatch
