@@ -4,7 +4,7 @@
 JAX needs to know how to write down the unit of a quantity.
 """
 
-__all__: tuple[str, ...] = ("register_export", "unit_from_json", "unit_to_json")
+__all__: tuple[str, ...] = ()
 
 import json
 from collections.abc import Callable
