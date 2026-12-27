@@ -185,6 +185,9 @@ jobs:
       - uses: pypa/gh-action-pypi-publish@dc37677b2e1c63e2034f94d8a5b11f265b73ba33 # v1.14.2
         with:
           repository-url: https://test.pypi.org/legacy/
+          # A restarted release finds this version here already; without this it
+          # would stop before the PyPI job.
+          skip-existing: true
 
   publish-pypi:
     name: Publish to PyPI
