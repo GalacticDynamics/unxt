@@ -77,3 +77,18 @@ def test_derived_units_when_every_si_base_is_used(unit):
 def test_units_when_compose_overflows(unit):
     """Astropy's ``Wb2.compose()`` raises ``OverflowError``."""
     assert u.dimension_of(unit) == u.dimension("magnetic helicity")
+
+
+@given(
+    q=unxts.hypothesis.quantities(
+        "m",
+        shape=2,
+        elements=st.just(2.0),
+        static_value=True,
+        quantity_cls=u.Quantity,
+    )
+)
+def test_quantities_static_value_and_elements(q):
+    """Given elements are used, and ``static_value`` wraps them."""
+    assert isinstance(q.value, u.quantity.StaticValue)
+    assert (q.value.array == 2.0).all()

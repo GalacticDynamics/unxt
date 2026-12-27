@@ -297,3 +297,8 @@ def test_products_with_equal_units_match_plain_ones(dtype):
     np.testing.assert_allclose((m @ v).value, a @ a[0])
     np.testing.assert_allclose((v @ m).value, jnp.vecmat(a[0], a))
     np.testing.assert_allclose((v @ v).value, jnp.vecdot(a[0], a[0]))
+
+
+def test_unit_of_a_units_matrix_is_itself():
+    units = UnitsMatrix(("m", "s"))
+    assert u.unit_of(units) is units

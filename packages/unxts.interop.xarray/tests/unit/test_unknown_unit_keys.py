@@ -32,3 +32,10 @@ def test_dataarray_typo_coord_key_raises():
     q = da.unxt.quantify("m", y="s")
     assert u.unit_of(q.data) == u.unit("m")
     assert u.unit_of(q.coords["y"].data) == u.unit("s")
+
+
+def test_unit_of_the_wrong_type_is_named():
+    """A unit value that cannot be a unit is reported with its name and type."""
+    da = xr.DataArray([1.0, 2.0], dims="x", coords={"x": [0.0, 1.0]})
+    with pytest.raises(TypeError, match=r"'x' -> int"):
+        da.unxt.quantify({None: "m", "x": 3})
