@@ -5933,3 +5933,34 @@ def zeta_p(x: ABCQ, q: ArrayLike, /) -> ABCQ:
 
     """
     return revalue(x, lax.zeta_p.bind(ustrip(x), q))
+
+
+# ==============================================================================
+
+
+@quax.lift.register
+def lift_jq(x: ArrayLike, like: ABCQ, /) -> ABCQ:
+    """Start a loop's carry as a quantity, if the loop body returns one.
+
+    The plain ``x`` is **intentionally** taken to be in ``like``'s unit, as
+    ``jnp.where`` does for a raw-array branch (see ``select_n_p_jjq``):
+    ``0.0`` is the usual placeholder for a value the first step sets.
+
+    Without this rule `jax.lax.scan` traces its body with a plain carry, so
+    whatever a step computes from the carry has the wrong unit, or none.
+
+    Examples
+    --------
+    >>> import jax
+    >>> import jax.numpy as jnp
+    >>> import quax
+    >>> import unxt as u
+
+    >>> def times_previous(xs):
+    ...     return jax.lax.scan(lambda c, x: (x, c * x), 0.0, xs)[1]
+
+    >>> quax.quaxify(times_previous)(u.Q(jnp.asarray([1.0, 2.0, 3.0]), "m"))
+    Quantity(Array([0., 2., 6.], dtype=float32), unit='m2')
+
+    """
+    return revalue(like, jnp.asarray(x))
