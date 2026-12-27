@@ -4325,6 +4325,7 @@ test-all = [
     { name = "pytest-mpl" },
     { name = "pytest-xdist" },
     { name = "sybil", extra = ["pytest"] },
+    { name = "unxt-api" },
 ]
 test-ecosystem = [
     { name = "dwax" },
@@ -4511,6 +4512,7 @@ test-all = [
     { name = "pytest-mpl", specifier = ">=0.17.0" },
     { name = "pytest-xdist", specifier = ">=3.6.1" },
     { name = "sybil", extras = ["pytest"], specifier = ">=9.2.0" },
+    { name = "unxt-api", editable = "packages/unxt-api" },
 ]
 test-ecosystem = [
     { name = "dwax", specifier = ">=0.1.0" },
