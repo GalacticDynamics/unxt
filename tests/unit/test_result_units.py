@@ -1,0 +1,230 @@
+"""Results that used to have a wrong value or unit, or to raise by mistake."""
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+from astropy.units import UnitConversionError
+
+import quaxed.lax as qlax
+import quaxed.numpy as qnp
+import quaxed.scipy.special as qsp
+
+import unxt as u
+
+M = u.Q([1.0, 2.0, 3.0], "m")
+
+
+@pytest.mark.parametrize(
+    ("func", "exp"),
+    [
+        (lambda p: 2.0**p, 2**0.5),
+        (lambda p: qsp.betainc(1.0, 1.0, p), 0.5),
+        (lambda p: qsp.zeta(p + 1.5, 1.0), np.pi**2 / 6),
+    ],
+    ids=["pow", "betainc", "zeta"],
+)
+def test_a_percentage_gives_a_plain_dimensionless_result(func, exp):
+    got = func(u.Q(50.0, "%"))
+    assert got.unit == u.unit("")
+    assert float(got.ustrip("")) == pytest.approx(exp, rel=1e-5)
+
+
+def test_fft_is_linear_in_the_unit():
+    """Scaling before or after the transform gives the same quantity."""
+    dt = u.Q(2.0, "s")
+    before, after = qnp.fft.fft(dt * M), dt * qnp.fft.fft(M)
+    assert before.unit == after.unit == u.unit("m s")
+    np.testing.assert_allclose(before.value, after.value)
+    assert qnp.fft.ifft(qnp.fft.fft(M)).unit == u.unit("m")
+
+
+@pytest.mark.parametrize(
+    "func", [lambda q: qlax.cumlogsumexp(q, axis=0), lambda q: qsp.zeta(q, 1.0)]
+)
+def test_functions_that_need_a_dimensionless_operand(func):
+    with pytest.raises(UnitConversionError):
+        func(M)
+
+
+# =============================================================================
+# NumPy functions
+
+
+def test_numpy_linalg_functions_use_their_own_submodule():
+    """``np.linalg.trace`` acts on the last two axes, ``np.trace`` on the first."""
+    x = np.arange(18.0).reshape(2, 3, 3)
+    q = u.Q(x, "m")
+    np.testing.assert_allclose(np.linalg.trace(q).value, np.linalg.trace(x))
+    np.testing.assert_allclose(np.linalg.diagonal(q).value, np.linalg.diagonal(x))
+    np.testing.assert_allclose(np.trace(q).value, np.trace(x))
+    assert np.linalg.norm(u.Q([3.0, 4.0], "m")).unit == u.unit("m")
+    assert np.fft.fft(M).unit == u.unit("m")
+
+
+def test_a_numpy_function_that_jax_lacks_raises_type_error():
+    with pytest.raises(TypeError, match="no implementation found"):
+        np.busday_count(M, M)
+
+
+# =============================================================================
+# Integers in different units
+
+
+@pytest.mark.parametrize(
+    ("func", "exp"),
+    [
+        (qnp.maximum, 1000),
+        (qnp.minimum, 5),
+        (lambda a, b: qnp.clip(a, a, b), 5),
+        (lambda a, b: qnp.concatenate([a[None], b[None]]), [5, 1000]),
+        (lambda a, b: qnp.stack([a, b]), [5, 1000]),
+        (lambda a, b: b // a, 200),
+        (lambda a, b: -b // (3 * a), -67),
+        (lambda a, b: b % (3 * a), 10),
+    ],
+    ids=[
+        "maximum",
+        "minimum",
+        "clip",
+        "concatenate",
+        "stack",
+        "div",
+        "negative",
+        "mod",
+    ],
+)
+def test_integers_in_different_units(func, exp):
+    got = func(u.Q(5, "m"), u.Q(1, "km"))
+    got = got.ustrip("" if got.unit.is_equivalent("") else "m")
+    np.testing.assert_allclose(got, exp, rtol=1e-5)
+
+
+def test_static_integers_in_different_units():
+    ratio = qlax.div(u.StaticQuantity(1, "km"), u.StaticQuantity(5, "m"))
+    assert ratio == u.StaticQuantity(200, "")
+
+
+# =============================================================================
+# Angles
+
+
+@pytest.mark.parametrize(
+    ("func", "unit"),
+    [
+        (qnp.square, "deg2"),
+        (qnp.var, "deg2"),
+        (qnp.std, "deg"),
+        (qlax.rsqrt, "deg(-1/2)"),
+        (lambda a: a ** u.Q(2, ""), "deg2"),
+        (qnp.fft.fft, "deg"),
+    ],
+    ids=["square", "var", "std", "rsqrt", "pow", "fft"],
+)
+def test_functions_of_an_angle(func, unit):
+    angle = u.Angle([1.0, 2.0, 4.0], "deg")
+    got, exp = func(angle), func(u.Q(angle.value, "deg"))
+    assert got.unit == exp.unit == u.unit(unit)
+    np.testing.assert_allclose(got.value, exp.value)
+
+
+# =============================================================================
+# Updates and unit systems
+
+
+def test_at_subtract():
+    got = M.at[1].subtract(u.Q(100.0, "cm"))
+    np.testing.assert_allclose(got.ustrip("m"), [1, 1, 3])
+    with pytest.raises(UnitConversionError):
+        M.at[1].subtract(u.Q(1.0, "s"))
+
+
+def test_derived_units_are_cached():
+    usys = u.unitsystem("m", "s", "kg", "rad")
+    assert usys["speed"] is usys["speed"]
+    assert u.unitsystem("km", "s", "kg", "rad")["speed"] == u.unit("km / s")
+
+
+# =============================================================================
+# Static quantities
+
+BIG = 2**40
+
+
+def static(value, unit="m"):
+    return u.StaticQuantity(np.int64(value), unit)
+
+
+@pytest.mark.skipif(jax.config.jax_enable_x64, reason="JAX keeps 64 bits itself")
+@pytest.mark.parametrize(
+    ("func", "exp"),
+    [
+        (lambda q: -q, -BIG),
+        (abs, BIG),
+        (lambda q: q + static(5), BIG + 5),
+        (lambda q: q - static(5), BIG - 5),
+        (lambda q: q * 2, 2 * BIG),
+        (lambda q: 2 * q, 2 * BIG),
+        (lambda q: qnp.minimum(q, static(2 * BIG)), BIG),
+        (lambda q: qnp.square(q / static(2**20, "")), 2**40),
+        (lambda q: q * static(1, "1 / m") + 5, BIG + 5),
+        (lambda q: 5 - q * static(1, "1 / m"), 5 - BIG),
+    ],
+)
+def test_static_values_keep_64_bits(func, exp):
+    got = func(static(BIG))
+    assert isinstance(got, u.StaticQuantity)
+    assert int(got.value.array) == exp
+
+
+@pytest.mark.parametrize(
+    ("func", "exp"),
+    [
+        (lambda a, b: a < b, False),
+        (lambda a, b: a <= b, False),
+        (lambda a, b: a > b, True),
+        (lambda a, b: a >= b, True),
+        (qnp.equal, False),
+        (qnp.not_equal, True),
+    ],
+)
+def test_static_comparisons_keep_64_bits(func, exp):
+    assert bool(func(static(BIG), static(5))) is exp
+    # Equal in their lowest 32 bits.
+    assert bool(func(static(BIG), static(0))) is exp
+
+
+def test_static_value_operators_keep_64_bits():
+    a, b = u.quantity.StaticValue(np.int64(BIG)), u.quantity.StaticValue(np.int64(1))
+    assert int((a + b).array) == BIG + 1
+    assert int((a - b).array) == BIG - 1
+
+
+@pytest.mark.parametrize(
+    ("value", "exp"), [(0.0, False), (1.0, True), ([0.0], False), ([2.0], True)]
+)
+def test_static_truth_value(value, exp):
+    assert bool(u.StaticQuantity(value, "m")) is exp
+    assert bool(u.Q(value, "m")) is exp
+
+
+@pytest.mark.parametrize(
+    ("a", "b"), [(1, 1.0), (0.0, -0.0), (np.float32(1), np.float64(1))]
+)
+def test_static_quantities_that_hash_apart_are_unequal(a, b):
+    qa, qb = u.StaticQuantity(a, "m"), u.StaticQuantity(b, "m")
+    assert qa != qb
+    assert len({qa, qb}) == 2
+
+
+def test_a_static_nan_compiles_once():
+    traces = []
+
+    def func(q):
+        traces.append(q)
+        return jnp.zeros(())
+
+    jitted = jax.jit(func, static_argnums=0)
+    for _ in range(3):
+        jitted(u.StaticQuantity(np.nan, "m"))
+    assert len(traces) == 1

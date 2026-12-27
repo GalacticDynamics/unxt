@@ -55,6 +55,13 @@ class StaticQuantity(AbstractQuantity):
     >>> u.StaticQuantity(jnp.array([1.0, 2.0]), "m")
     StaticQuantity(array([1., 2.], dtype=float32), unit='m')
 
+    A 64-bit value is kept as it is, also by arithmetic and comparisons between
+    static quantities. (Floor division and remainder are the exception: they are
+    computed by JAX, which uses 32 bits unless ``jax_enable_x64`` is set.)
+
+    >>> -u.StaticQuantity(np.int64(2**40), "m")
+    StaticQuantity(array(-1099511627776), unit='m')
+
     The Wadler-Lindig representation hides the internal static wrapper:
 
     >>> import wadler_lindig as wl
