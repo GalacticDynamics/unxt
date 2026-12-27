@@ -21,12 +21,12 @@ def test_consistent_length_units(unit, q):
     assert u.dimension_of(q) == u.dimension("length")
 
 
-# Create unit systems with varying complexity
+# Create unit systems from unit strategies
 @given(
     sys=ust.unitsystems(
-        ust.units("length", max_complexity=1),
-        ust.units("time", max_complexity=1),
-        ust.units("mass", max_complexity=1),
+        ust.units("length"),
+        ust.units("time"),
+        ust.units("mass"),
         "rad",
     )
 )
