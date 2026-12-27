@@ -745,6 +745,8 @@ jobs:
         uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
         with:
           python-version: ${{ needs.setup.outputs.oldest-python }}
+          # Nothing is installed if the oldest `unxt` is not released yet.
+          ignore-nothing-to-cache: true
 
       - name: Find the oldest unxt
         id: oldest
