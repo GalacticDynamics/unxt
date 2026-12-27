@@ -13,9 +13,8 @@ import re
 from typing import Any, Final, NoReturn, TypeAlias
 
 import astropy.units as apyu
+import unxts.api as uapi
 from plum import dispatch
-
-import unxt_api as uapi
 
 AbstractDimension: TypeAlias = apyu.PhysicalType
 

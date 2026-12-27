@@ -36,7 +36,6 @@ dependencies = [
   "quax-blocks>=0.5.0",
   "quaxed>=0.10.6",
   "traitlets>=5.0.0",
-  "unxt-api>=2.0.0",
   "unxts.api>=2.0.0",
   "wadler-lindig>=0.1.8",
   "wadler-lindig-parts>=0.4.0",
@@ -371,7 +370,7 @@ testpaths = [
   "docs",
   "src/",
   "tests/",
-  # unxt-api (a runtime dependency of unxt, so always installed)
+  # unxt-api (a workspace member)
   "packages/unxt-api/README.md",
   "packages/unxt-api/src/",
   "packages/unxt-api/tests/",

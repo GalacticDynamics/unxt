@@ -31,10 +31,10 @@ import equinox as eqx
 import jax
 from jaxtyping import ArrayLike
 from plum import type_unparametrized
+from unxts.api import unit, unit_of, ustrip
 
 from .quantity import AbstractQuantity, Quantity
 from .units import AbstractUnit
-from unxt_api import unit, unit_of, ustrip
 
 
 def unit_or_none(obj: Any) -> AbstractUnit | None:

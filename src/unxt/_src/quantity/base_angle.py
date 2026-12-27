@@ -5,10 +5,10 @@ __all__ = ("AbstractAngle",)
 import weakref
 
 import equinox as eqx
+import unxts.api as uapi
 from jaxtyping import Array, Shaped
 from plum import add_promotion_rule
 
-import unxt_api as uapi
 from .base import AbstractQuantity
 from .quantity import Quantity
 from unxt._src.dimensions import dimension, dimension_of
