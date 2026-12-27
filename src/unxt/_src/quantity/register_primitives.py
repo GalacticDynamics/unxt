@@ -14,6 +14,7 @@ import numpy as np
 import quax
 from astropy.units import (  # pylint: disable=no-name-in-module
     CompositeUnit,
+    FunctionUnitBase,
     UnitConversionError,
     dimensionless_unscaled as one,
     radian,
@@ -102,6 +103,50 @@ def _require_one_unit(op_name: str, /, *operands: ABCQ) -> None:
     if not all(isinstance(q.unit, AbstractUnit) for q in operands):
         msg = f"{op_name} does not support a quantity with a unit for each entry."
         raise NotImplementedError(msg)
+
+
+def _has_reference(x: Any, /) -> bool:
+    """Whether unit ``x`` is logarithmic with a reference level, like ``mag(AB)``.
+
+    Plain ``mag`` and ``dex`` have none: they measure a ratio.
+    """
+    return isinstance(x, FunctionUnitBase) and not is_unit_convertible(
+        x.physical_unit, one
+    )
+
+
+def _sum_units(x: Any, y: Any, /, *, subtract: bool) -> tuple[Any, Any, Any]:
+    """Units to read ``x`` and ``y`` in for ``x + y`` or ``x - y``, and the result's.
+
+    For most units these are all ``x``. A logarithmic unit with a reference level,
+    like ``mag(AB)``, is different: its values are positions on a scale, and the
+    difference of two positions has no reference level. So:
+
+    - ``mag(AB) - mag(AB)`` is ``mag``
+    - ``mag(AB) +/- mag`` and ``mag + mag(AB)`` are ``mag(AB)``
+    - ``mag(AB) + mag(AB)`` stays ``mag(AB)``, so that an average such as
+      ``(m1 + m2) / 2`` or ``w * m1 + (1 - w) * m2`` has the right unit
+
+    Astropy labels the last one ``mag(AB2)`` and the average ``mag(AB)``, by
+    raising the reference to the scale factor. A traced factor has no known value,
+    so that is not possible here.
+    """
+    x_ref, y_ref = _has_reference(x), _has_reference(y)
+    if x_ref and y_ref:
+        return x, x, (x.function_unit if subtract else x)
+    if x_ref and is_unit_convertible(x.function_unit, y):
+        return x, x.function_unit, x
+    if y_ref and not subtract and is_unit_convertible(y.function_unit, x):
+        return y.function_unit, y, y
+    if x_ref or y_ref:
+        op = "subtract" if subtract else "add"
+        msg = (
+            f"cannot {op} {str(x)!r} and {str(y)!r}: a logarithmic unit with a "
+            "reference level only combines with another one, or with a difference "
+            "on the same scale. Convert one operand first."
+        )
+        raise UnitConversionError(msg)
+    return x, x, x
 
 
 def _require_dimensionless_bitwise(op_name: str, /, *operands: Any) -> None:
@@ -331,15 +376,23 @@ def add_p_aqaq(x: ABCQ, y: ABCQ, /) -> ABCQ:
     >>> q1 + q2
     Quantity(Array(1.5, dtype=float32...), unit='km')
 
+    A magnitude plus a magnitude difference is a magnitude:
+
+    >>> u.Q(19.0, "mag(AB)") + u.Q(1.0, "mag")
+    Quantity(Array(20., dtype=float32...), unit='mag(AB)')
+
     """
     x, y = promote(x, y)
+    x_unit, y_unit, out_unit = _sum_units(x.unit, y.unit, subtract=False)
 
-    # Strip the units to compare the values.
-    xv = ustrip(x)
-    yv = ustrip(x.unit, y)  # this can change the dtype
+    # Strip the units to add the values.
+    xv = ustrip(x_unit, x)
+    yv = ustrip(y_unit, y)  # this can change the dtype
     xv, yv = promote_dtypes_if_needed((x.dtype, y.dtype), xv, yv)
 
-    return revalue(x, xv + yv)
+    if out_unit is x.unit:
+        return revalue(x, xv + yv)
+    return type_np(x)(xv + yv, unit=out_unit)
 
 
 @quax.register(lax.add_p)
@@ -5778,15 +5831,23 @@ def sub_p_qq(x: ABCQ, y: ABCQ, /) -> ABCQ:
     >>> q1 - q2
     Quantity(Array(0.5, dtype=float32...), unit='km')
 
+    The difference of two magnitudes has no reference level:
+
+    >>> u.Q(20.0, "mag(AB)") - u.Q(19.0, "mag(AB)")
+    Quantity(Array(1., dtype=float32...), unit='mag')
+
     """
     x, y = promote(x, y)
+    x_unit, y_unit, out_unit = _sum_units(x.unit, y.unit, subtract=True)
 
     # Get the values, promoting if needed
-    xv = ustrip(x)
-    yv = ustrip(x.unit, y)
+    xv = ustrip(x_unit, x)
+    yv = ustrip(y_unit, y)
     xv, yv = promote_dtypes_if_needed((x.dtype, y.dtype), xv, yv)
-    # Return the subtracted values, and the unit of the first operand
-    return revalue(x, xv - yv)
+
+    if out_unit is x.unit:
+        return revalue(x, xv - yv)
+    return type_np(x)(xv - yv, unit=out_unit)
 
 
 @quax.register(lax.sub_p)
