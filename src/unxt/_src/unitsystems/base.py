@@ -19,7 +19,6 @@ from astropy.units import (
     UnitBase as AstropyUnitBase,
     UnitsError,
 )
-from astropy.units.physical import _physical_unit_mapping
 
 from is_annotated import isannotated
 
@@ -119,19 +118,12 @@ def _compose(
 ) -> AbstractUnit:
     """Compose the unit of a derived dimension from the base units.
 
-    Cached, because it searches astropy's whole table of dimensions.
+    Cached, because decomposing a unit is slow.
     """
-    out: AbstractUnit
-    for k, v in _physical_unit_mapping.items():
-        if v == key:
-            # Not via a string: ``m**1.5`` (ESU charge) does not parse.
-            out = CompositeUnit(1, [unit(x) for x, _ in k], [y for _, y in k])
-            break
-    else:  # e.g. the dimension of a label like ``cm3 g``
-        msg = f"Physical type {key!r} doesn't exist in unit registry."
-        raise KeyError(msg)
-
-    out = out.decompose(base_units)
+    # Any unit of this dimension will do, as the scale is dropped. The dimension
+    # holds one even if astropy has no name for it, like that of ``kpc5``.
+    # `CompositeUnit` makes a new unit, which is safe to change below.
+    out = CompositeUnit(1, [key._unit], [1]).decompose(base_units)  # noqa: SLF001
     out._scale = 1.0  # noqa: SLF001
     # A system built on a scaled unit -- every flag-solved one, e.g.
     # ``unitsystem(DynamicalSimUSysFlag, "kpc", "solMass")`` -- has
@@ -383,11 +375,11 @@ class AbstractUnitSystem:
         for i, (d, dim) in enumerate(zip(labels, dims, strict=True)):
             if dim in self._dimension_to_field or dim in dims[:i]:
                 why = f"its dimension {dim!r} already has a unit in this system"
+            elif dim == "unknown":  # e.g. ``cm3 g``
+                why = "it has no named dimension"
             else:
                 try:
                     composed = _compose(tuple(self.base_units), dim)
-                except KeyError:
-                    why = "it has no named dimension"
                 except UnitsError:
                     why = "the base units cannot compose it"
                 else:
@@ -437,6 +429,12 @@ class AbstractUnitSystem:
 
         >>> usys["velocity"]
         Unit("m / s")
+
+        A dimension without a name, given by a unit of it:
+
+        >>> import unxt as u
+        >>> usys[u.dimension_of(u.unit("kpc5"))]
+        Unit("m5")
 
         """
         key = dimension(key)

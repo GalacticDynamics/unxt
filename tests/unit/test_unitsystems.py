@@ -1014,6 +1014,17 @@ def test_derived_unit_must_equal_the_composed_unit(units, derived, match):
         unitsystem(*units, derived=derived)
 
 
+@pytest.mark.parametrize("name", ["kpc5", "Msun2 / kpc3", "kpc(1/2) Myr"])
+def test_unnamed_dimension_converts_to_a_unit_system(name):
+    """A dimension that astropy has no name for still has a composed unit."""
+    unit = u.unit(name)
+    assert unit.physical_type == "unknown"
+    assert galactic[u.dimension_of(unit)] == unit
+    q = u.Q(2.0, unit.decompose()).uconvert(galactic)
+    assert q.unit == unit
+    assert u.Q(3.0, unit).ustrip(galactic) == pytest.approx(3.0)
+
+
 def test_derived_units_set_equality_and_hash():
     """Systems that differ only in labels are different static values."""
     plain = unitsystem("cm", "s", "g", "rad")
