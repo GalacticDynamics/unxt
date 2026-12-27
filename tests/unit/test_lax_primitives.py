@@ -608,6 +608,62 @@ def test_scan_from_a_plain_carry_adopts_the_unit():
     np.testing.assert_array_equal(np.asarray(got.value), [5.0, 1.0])
 
 
+def _fill_set(xs):
+    return lax.fori_loop(0, 3, lambda i, b: b.at[i].set(xs[i]), jnp.zeros(3))
+
+
+def _fill_slice(xs):
+    def body(i, b):
+        return lax.dynamic_update_slice(b, xs[i][None], (i,))
+
+    return lax.fori_loop(0, 3, body, jnp.zeros(3))
+
+
+@pytest.mark.parametrize("jit", [False, True], ids=["eager", "jit"])
+@pytest.mark.parametrize("cls", [u.Q, u.Angle])
+@pytest.mark.parametrize("fn", [_fill_set, _fill_slice], ids=["set", "slice"])
+def test_filling_a_plain_buffer_in_a_loop_gives_it_the_unit(fn, cls, jit):
+    """A `jnp.zeros` buffer takes the unit of the quantities written into it."""
+    f = quax.quaxify(jax.jit(fn) if jit else fn)
+    got = f(cls(jnp.asarray([1.0, 2.0, 3.0]), "rad"))
+    assert isinstance(got, cls)
+    assert got.unit == u.unit("rad")
+    np.testing.assert_array_equal(np.asarray(got.value), [1.0, 2.0, 3.0])
+
+
+@pytest.mark.parametrize("jit", [False, True], ids=["eager", "jit"])
+def test_scatter_converts_the_updates(jit):
+    """``x.at[i].set(y)`` writes ``y`` in the unit of ``x``."""
+    fn = lambda x, y: x.at[1].set(y)
+    f = quax.quaxify(jax.jit(fn) if jit else fn)
+    x = u.Q(jnp.asarray([1.0, 2.0, 3.0]), "km")
+    got = f(x, u.Q(500.0, "m"))
+    assert got.unit == u.unit("km")
+    np.testing.assert_allclose(np.asarray(got.value), [1.0, 0.5, 3.0])
+    with pytest.raises(UnitConversionError):
+        f(x, u.Q(500.0, "s"))
+
+
+@pytest.mark.parametrize("jit", [False, True], ids=["eager", "jit"])
+@pytest.mark.parametrize(
+    "fn",
+    [
+        lambda q: jnp.where(jnp.asarray([True, True, False]), q, 0.0),
+        jnp.ones(3).at[:].set,
+        lambda q: lax.dynamic_update_slice(jnp.ones(3), q, (0,)),
+    ],
+    ids=["where", "set", "slice"],
+)
+def test_static_quantity_with_a_plain_array_gives_a_quantity(fn, jit):
+    """The result may be traced, which a `StaticQuantity` cannot hold."""
+    q = u.StaticQuantity([1.0, 2.0, 0.0], "m")
+    f = quax.quaxify(fn)
+    got = (jax.jit(f) if jit else f)(q)
+    assert type(got) is u.Q
+    assert got.unit == u.unit("m")
+    np.testing.assert_array_equal(np.asarray(got.value), [1.0, 2.0, 0.0])
+
+
 @pytest.mark.parametrize("method", ["scan", "scan_unrolled", "sort", "compare_all"])
 @pytest.mark.parametrize("side", ["left", "right"])
 def test_searchsorted_converts_units(method, side):

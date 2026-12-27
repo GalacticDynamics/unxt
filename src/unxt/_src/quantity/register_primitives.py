@@ -31,6 +31,7 @@ from .flag import AllowValue
 from .quantity import Q, Quantity
 from .static_quantity import StaticQuantity
 from .value import StaticValue
+from unxt._src.units import AbstractUnit
 from unxt._src.utils import promote_dtypes, promote_dtypes_if_needed
 from unxt_api import is_unit_convertible, uconvert, unit, unit_of, ustrip
 
@@ -52,6 +53,25 @@ mul_qbind = quax.quaxify(lax.mul_p.bind)
 
 def _to_val_rad_or_one(q: ABCQ) -> ArrayLike:
     return ustrip(radian if is_unit_convertible(q.unit, radian) else one, q)
+
+
+def _as_traceable(q: ABCQ, /) -> ABCQ:
+    """``q``, or a `Quantity` if ``q`` is a `StaticQuantity`.
+
+    A rule's result may be traced, which a `StaticQuantity` cannot hold.
+    """
+    return Q(ustrip(q), unit=q.unit) if isinstance(q, StaticQuantity) else q
+
+
+def _require_one_unit(op_name: str, /, *operands: ABCQ) -> None:
+    """Refuse a quantity with a unit per entry, such as `unxts.linalg`'s matrices.
+
+    Writing one into another array moves its entries, and their units would not
+    follow.
+    """
+    if not all(isinstance(q.unit, AbstractUnit) for q in operands):
+        msg = f"{op_name} does not support a quantity with a unit for each entry."
+        raise NotImplementedError(msg)
 
 
 def _require_dimensionless_bitwise(op_name: str, /, *operands: Any) -> None:
@@ -2264,6 +2284,27 @@ def dynamic_slice_q(operand: ABCQ, /, *indices: ArrayLike | ABCQ, **kw: Any) -> 
 
 
 # ==============================================================================
+
+
+@quax.register(lax.dynamic_update_slice_p)
+def dynamic_update_slice_p_vq(
+    operand: ArrayLike, update: ABCQ, /, *indices: ArrayLike, **kw: Any
+) -> ABCQ:
+    """Write a quantity into an array, which takes its unit (see `lift_jq`).
+
+    Examples
+    --------
+    >>> import jax.numpy as jnp
+    >>> from quaxed import lax
+    >>> import unxt as u
+
+    >>> lax.dynamic_update_slice(jnp.zeros(4), u.Q([6.0, 7.0], "m"), (1,))
+    Quantity(Array([0., 6., 7., 0.], dtype=float32), unit='m')
+
+    """
+    _require_one_unit("lax.dynamic_update_slice", update)
+    operand = quax.lift(operand, _as_traceable(update))
+    return dynamic_update_slice_p(operand, update, *indices, **kw)
 
 
 @quax.register(lax.dynamic_update_slice_p)
@@ -4927,6 +4968,62 @@ def rsqrt_p(x: ABCQ, /, **kw: Any) -> ABCQ:
 # ==============================================================================
 
 
+@quax.register(lax.scatter_p)
+def scatter_p_qvq(
+    operand: ABCQ, scatter_indices: ArrayLike, updates: ABCQ, /, **kw: Any
+) -> ABCQ:
+    """Write quantities into a quantity, as ``x.at[i].set(y)`` does.
+
+    Examples
+    --------
+    >>> import jax.numpy as jnp
+    >>> import quax
+    >>> import unxt as u
+
+    >>> x = u.Q(jnp.asarray([1.0, 2.0, 3.0]), "km")
+    >>> quax.quaxify(lambda x, y: x.at[1].set(y))(x, u.Q(500.0, "m"))
+    Quantity(Array([1. , 0.5, 3. ], dtype=float32), unit='km')
+
+    """
+    _require_one_unit("x.at[...].set", operand, updates)
+    operand = _as_traceable(operand)
+    operand_v, updates_v = promote_dtypes_if_needed(
+        (operand.dtype, updates.dtype), ustrip(operand), ustrip(operand.unit, updates)
+    )
+    return revalue(
+        operand, lax.scatter_p.bind(operand_v, scatter_indices, updates_v, **kw)
+    )
+
+
+@quax.register(lax.scatter_p)
+def scatter_p_vvq(
+    operand: ArrayLike, scatter_indices: ArrayLike, updates: ABCQ, /, **kw: Any
+) -> ABCQ:
+    """Write quantities into an array, which takes their unit (see `lift_jq`).
+
+    Examples
+    --------
+    >>> import jax
+    >>> import jax.numpy as jnp
+    >>> import quax
+    >>> import unxt as u
+
+    >>> def fill(xs):
+    ...     buffer = jnp.zeros(3)
+    ...     return jax.lax.fori_loop(0, 3, lambda i, b: b.at[i].set(2 * xs[i]), buffer)
+
+    >>> quax.quaxify(fill)(u.Q(jnp.asarray([1.0, 2.0, 3.0]), "m"))
+    Quantity(Array([2., 4., 6.], dtype=float32), unit='m')
+
+    """
+    _require_one_unit("x.at[...].set", updates)
+    operand = quax.lift(operand, _as_traceable(updates))
+    return scatter_p_qvq(operand, scatter_indices, updates, **kw)
+
+
+# ==============================================================================
+
+
 @quax.register(lax.scatter_add_p)
 def scatter_add_p_qvq(
     operand: ABCQ, scatter_indices: ArrayLike, updates: ABCQ, /, **kw: Any
@@ -4969,9 +5066,8 @@ def scatter_add_p_vvq(
     the `updates`.
 
     """
-    return revalue(
-        updates, lax.scatter_add_p.bind(operand, scatter_indices, ustrip(updates), **kw)
-    )
+    operand = quax.lift(operand, updates)
+    return scatter_add_p_qvq(operand, scatter_indices, updates, **kw)
 
 
 # ==============================================================================
@@ -5012,65 +5108,6 @@ def select_n_p_q(which: ABCQ, /, *cases: ABCQ | ArrayLike) -> ABCQ | ArrayLike:
 
     """
     return qlax.select_n(ustrip(one, which), *cases)
-
-
-@quax.register(lax.select_n_p)
-def select_n_p_jjq(which: ArrayLike, case0: ArrayLike, case1: ABCQ, /) -> ABCQ:
-    """Select from a raw array and a quantity using a non-quantity selector.
-
-    The raw ``case0`` operand is **intentionally** taken to be in ``case1``'s
-    unit -- so ``jnp.where`` attaches the quantity's unit to bare numbers rather
-    than rejecting the mix (unlike ``jnp.concat``). This ``(raw, quantity)``
-    ordering is what ``jnp.where(mask, q, 0)`` lowers to: ``jnp.where`` reverses
-    its branches into ``select_n(mask, 0, q)``, putting the raw zero-fill in
-    ``case0``. Masking ops that likewise zero-fill in ``case0`` -- ``tril`` and
-    ``trace`` -- route here too and rely on the raw zero adopting the unit.
-    (``triu`` and ``jnp.where(mask, 0, q)`` use the opposite ``(quantity, raw)``
-    ordering and dispatch to ``select_n_p_jqj``.) A genuine raw-data operand is
-    indistinguishable from a masking zero-fill here. For a strict, unit-checked
-    select use ``unxt.experimental.where``; see the "``jnp.where`` adopts the
-    quantity's unit for a raw-array branch" sharp bit.
-    """
-    # Used by a `jnp.linalg.trace`
-    return revalue(case1, lax.select_n(which, case0, ustrip(case1)))
-
-
-@quax.register(lax.select_n_p)
-def select_n_p_jqj(which: ArrayLike, case0: ABCQ, case1: ArrayLike, /) -> ABCQ:
-    """Select from a quantity and array using a non-quantity selector.
-
-    Examples
-    --------
-    >>> import quaxed.numpy as jnp
-    >>> import unxt as u
-
-    >>> jnp.triu(u.Q([[1, 2], [3, 4]], "km"))
-    Quantity(Array([[1, 2],
-                              [0, 4]], dtype=int32), unit='km')
-
-    The raw ``case1`` operand is **intentionally** taken to be in ``case0``'s
-    unit (as the ``triu`` zero-fill above shows), so ``jnp.where`` attaches the
-    quantity's unit to bare numbers rather than rejecting the mix. This
-    ``(quantity, raw)`` ordering is what ``triu`` and ``jnp.where(mask, 0, q)``
-    -- lowered to ``select_n(mask, q, 0)`` -- route through. (The mirror case,
-    ``tril``/``trace`` and ``jnp.where(mask, q, 0)``, puts the raw operand in
-    ``case0`` and dispatches to ``select_n_p_jjq``.) For a strict, unit-checked
-    select use ``unxt.experimental.where``; see the "``jnp.where`` adopts the
-    quantity's unit for a raw-array branch" sharp bit.
-
-    """
-    return revalue(case0, lax.select_n(which, ustrip(case0), case1))
-
-
-@quax.register(lax.select_n_p)
-def select_n_p_jsqj(which: ArrayLike, case0: StaticQuantity, case1: ArrayLike, /) -> Q:
-    """Select from a StaticQuantity and array using a non-quantity selector.
-
-    StaticQuantity operations that go through JAX's select_n produce JAX arrays,
-    so we return the (lightweight) default ``Quantity`` instead of trying to
-    put a JAX array into a StaticQuantity.
-    """
-    return Q(lax.select_n(which, ustrip(case0), case1), unit=unit_of(case0))
 
 
 @quax.register(lax.select_n_p)
@@ -5132,10 +5169,14 @@ def select_n_p_jmixed(
 ) -> ABCQ | ArrayLike:
     """Select from any mix of quantities and raw arrays.
 
-    The n-case generalisation of `select_n_p_jjq` / `select_n_p_jqj` (which
-    stay the more specific match for two cases): each raw case is
-    **intentionally** taken to be in the unit of the first quantity case. This
-    is what ``jnp.select`` with mixed choices lowers to.
+    Each raw case is **intentionally** taken to be in the unit of the first
+    quantity case (see `lift_jq`) -- so ``jnp.where`` attaches the quantity's
+    unit to bare numbers rather than rejecting the mix (unlike ``jnp.concat``).
+    ``jnp.where(mask, q, 0)``, ``jnp.select``, ``tril``, ``triu`` and ``trace``
+    all fill with a raw zero through here, and a genuine raw-data operand is
+    indistinguishable from that. For a strict, unit-checked select use
+    ``unxt.experimental.where``; see the "``jnp.where`` adopts the quantity's
+    unit for a raw-array branch" sharp bit.
 
     This signature also matches an all-array ``select_n``, which quax still
     dispatches inside a quaxified ``jit``. That is bound unchanged -- exactly
@@ -5151,20 +5192,20 @@ def select_n_p_jmixed(
     >>> jnp.select([q < u.Q(1, "km"), q < u.Q(3, "km")], [q, jnp.ones(2)])
     Quantity(Array([0.5, 1. ], dtype=float32), unit='km')
 
+    >>> jnp.triu(u.Q([[1, 2], [3, 4]], "km"))
+    Quantity(Array([[1, 2],
+                              [0, 4]], dtype=int32), unit='km')
+
     """
     ref = next((c for c in cases if isinstance(c, ABCQ)), None)
     if ref is None:
         return lax.select_n_p.bind(which, *cases)
-    u = unit_of(ref)
-    casesv = tuple(jnp.asarray(ustrip(AllowValue, u, c)) for c in cases)
-    dtypes = tuple(
-        c.dtype if isinstance(c, ABCQ) else v.dtype
-        for c, v in zip(cases, casesv, strict=True)
+    ref = _as_traceable(ref)
+    qs = tuple(c if isinstance(c, ABCQ) else quax.lift(c, ref) for c in cases)
+    casesv = promote_dtypes_if_needed(
+        tuple(q.dtype for q in qs), *(ustrip(ref.unit, q) for q in qs)
     )
-    casesv = promote_dtypes_if_needed(dtypes, *casesv)
-    out = lax.select_n(which, *casesv)
-    # A StaticQuantity cannot hold the (possibly traced) result; see select_n_p_jsqj.
-    return Q(out, unit=u) if isinstance(ref, StaticQuantity) else revalue(ref, out)
+    return revalue(ref, lax.select_n(which, *casesv))
 
 
 @quax.register(lax.select_n_p)
@@ -5943,7 +5984,7 @@ def lift_jq(x: ArrayLike, like: ABCQ, /) -> ABCQ:
     """Start a loop's carry as a quantity, if the loop body returns one.
 
     The plain ``x`` is **intentionally** taken to be in ``like``'s unit, as
-    ``jnp.where`` does for a raw-array branch (see ``select_n_p_jjq``):
+    ``jnp.where`` does for a raw-array branch (see `select_n_p_jmixed`):
     ``0.0`` is the usual placeholder for a value the first step sets.
 
     Without this rule `jax.lax.scan` traces its body with a plain carry, so
