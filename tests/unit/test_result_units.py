@@ -1,5 +1,7 @@
 """Results that used to have a wrong value or unit, or to raise by mistake."""
 
+import operator
+
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -228,3 +230,54 @@ def test_a_static_nan_compiles_once():
     for _ in range(3):
         jitted(u.StaticQuantity(np.nan, "m"))
     assert len(traces) == 1
+
+
+@pytest.mark.parametrize("wrap", [lambda f: f, jax.jit], ids=["eager", "jit"])
+@pytest.mark.parametrize(
+    ("x", "y"),
+    [
+        (u.Q(5.0, "km"), u.Q(300.0, "m")),
+        (u.Q(-5.0, "km"), u.Q(300.0, "m")),
+        (u.Q(5000.0, "m"), u.Q(0.3, "km")),
+        (u.Q(jnp.array([5.0, -7.0]), "km"), u.Q(-300.0, "m")),
+        (u.Angle(5.0, "rad"), u.Angle(10.0, "deg")),
+    ],
+    ids=["positive", "negative", "small-unit", "array", "angle"],
+)
+def test_floor_division_of_floats_in_different_units(x, y, wrap):
+    check_floor_division(x, y, wrap)
+
+
+def test_floor_division_of_static_floats_in_different_units():
+    """Not under `jax.jit`, where a `StaticQuantity` cannot hold the result."""
+    x, y = u.StaticQuantity(5.0, "km"), u.StaticQuantity(300.0, "m")
+    check_floor_division(x, y, lambda f: f)
+
+
+def check_floor_division(x, y, wrap):
+    """The quotient is a whole number, and the parts make up ``x`` again."""
+    base = "rad" if x.unit == u.unit("rad") else "m"
+    exp = np.floor(np.asarray(u.ustrip(base, x)) / np.asarray(u.ustrip(base, y)))
+    for got in (
+        wrap(operator.floordiv)(x, y),
+        wrap(qnp.floor_divide)(x, y),
+        wrap(divmod)(x, y)[0],
+        wrap(lambda a, b: qnp.floor(a / b))(x, y),
+    ):
+        assert got.unit == u.unit("")
+        np.testing.assert_allclose(got.value, exp)
+    quotient, rest = divmod(x, y)
+    np.testing.assert_allclose(
+        u.ustrip(base, quotient * y + rest), u.ustrip(base, x), rtol=1e-5
+    )
+
+
+def test_rounding_keeps_a_chosen_unit():
+    """Only a ratio is reduced. Percent and lengths are rounded as they are."""
+    for unit in ("%", "m", "km / s"):
+        got = qnp.round(u.Q(12.3, unit))
+        assert got.unit == u.unit(unit)
+        np.testing.assert_allclose(got.value, 12)
+    got = qnp.ceil(u.Q(5.0, "km") / u.Q(300.0, "m"))
+    assert got.unit == u.unit("")
+    np.testing.assert_allclose(got.value, 17)

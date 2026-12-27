@@ -13,6 +13,7 @@ import jax.tree as jt
 import numpy as np
 import quax
 from astropy.units import (  # pylint: disable=no-name-in-module
+    CompositeUnit,
     UnitConversionError,
     dimensionless_unscaled as one,
     radian,
@@ -161,6 +162,19 @@ def _error_if(x: Any, pred: ArrayLike, msg: str, /) -> Any:
     if not isinstance(pred, jax.core.Tracer) and not np.any(pred):
         return x
     return eqx.error_if(x, pred, msg)
+
+
+def _reduce_ratio(x: ABCQ, /) -> ABCQ:
+    """Convert ``x`` to unit one if its unit is a ratio like ``km / m``.
+
+    Whole numbers of ``km / m`` are not whole numbers, so rounding in that unit is
+    wrong: ``5 km / 300 m`` is 16.7, but is stored as 0.0167. A dimensionless unit
+    with a name, such as ``%``, was chosen by someone and is kept.
+    """
+    is_ratio = isinstance(x.unit, CompositeUnit) and len(x.unit.bases) > 0
+    if is_ratio and is_unit_convertible(x.unit, one):
+        return type_np(x)(ustrip(one, x), unit=one)
+    return x
 
 
 def _as_dimensionless_like(q: ABCQ, value: ArrayLike) -> ABCQ:
@@ -990,6 +1004,7 @@ def ceil_p(x: ABCQ, /) -> ABCQ:
     Quantity(Array(2., dtype=float32...), unit='m')
 
     """
+    x = _reduce_ratio(x)
     return revalue(x, lax.ceil(ustrip(x)))
 
 
@@ -2770,7 +2785,13 @@ def floor_p(x: ABCQ) -> ABCQ:
     >>> jnp.floor(q)
     Quantity(Array(1., dtype=float32...), unit='')
 
+    A ratio of units is reduced first:
+
+    >>> jnp.floor(u.Q(5.0, "km") / u.Q(300.0, "m"))
+    Quantity(Array(16., dtype=float32...), unit='')
+
     """
+    x = _reduce_ratio(x)
     return revalue(x, lax.floor(ustrip(x)))
 
 
@@ -5013,6 +5034,7 @@ def round_p(x: ABCQ, /, *, rounding_method: Any) -> ABCQ:
     Quantity(Array(1.23, dtype=float32...), unit='m')
 
     """
+    x = _reduce_ratio(x)
     return revalue(x, lax.round(ustrip(x), rounding_method))
 
 
