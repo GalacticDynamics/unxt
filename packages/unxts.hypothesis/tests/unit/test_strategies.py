@@ -56,19 +56,20 @@ def test_wrap_to_strategy(q):
     assert 0 <= float(q.ustrip("deg")) < 360
 
 
-@given(unit=unxts.hypothesis.derived_units("m", max_complexity=0))
-def test_derived_units_without_compound_factors(unit):
-    assert u.dimension_of(unit) == u.dimension("length")
+@pytest.mark.parametrize("option", [{"max_complexity": 9}, {"integer_powers": True}])
+def test_derived_units_deprecated_options(option):
+    """The options never did anything, and ``max_complexity=9`` crashed."""
 
+    @given(unit=unxts.hypothesis.derived_units("m", **option))
+    def check(unit):
+        assert u.dimension_of(unit) == u.dimension("length")
 
-@given(unit=unxts.hypothesis.derived_units("m", integer_powers=False))
-def test_derived_units_with_fractional_powers(unit):
-    assert u.dimension_of(unit) == u.dimension("length")
+    with pytest.warns(DeprecationWarning, match="never had an effect"):
+        check()
 
 
 @given(unit=unxts.hypothesis.derived_units("m*s*kg*A*K*mol*cd*rad"))
 def test_derived_units_when_every_si_base_is_used(unit):
-    """No SI base is left over to build a cancelling factor from."""
     assert u.dimension_of(unit) == u.dimension_of(u.unit("m*s*kg*A*K*mol*cd*rad"))
 
 
@@ -76,3 +77,18 @@ def test_derived_units_when_every_si_base_is_used(unit):
 def test_units_when_compose_overflows(unit):
     """Astropy's ``Wb2.compose()`` raises ``OverflowError``."""
     assert u.dimension_of(unit) == u.dimension("magnetic helicity")
+
+
+@given(
+    q=unxts.hypothesis.quantities(
+        "m",
+        shape=2,
+        elements=st.just(2.0),
+        static_value=True,
+        quantity_cls=u.Quantity,
+    )
+)
+def test_quantities_static_value_and_elements(q):
+    """Given elements are used, and ``static_value`` wraps them."""
+    assert isinstance(q.value, u.quantity.StaticValue)
+    assert (q.value.array == 2.0).all()

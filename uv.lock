@@ -4148,7 +4148,6 @@ dependencies = [
     { name = "quax-blocks" },
     { name = "quaxed" },
     { name = "traitlets" },
-    { name = "unxt-api" },
     { name = "unxts-api" },
     { name = "wadler-lindig" },
     { name = "wadler-lindig-parts" },
@@ -4326,6 +4325,7 @@ test-all = [
     { name = "pytest-mpl" },
     { name = "pytest-xdist" },
     { name = "sybil", extra = ["pytest"] },
+    { name = "unxt-api" },
 ]
 test-ecosystem = [
     { name = "dwax" },
@@ -4375,7 +4375,6 @@ requires-dist = [
     { name = "quax-blocks", specifier = ">=0.5.0" },
     { name = "quaxed", specifier = ">=0.10.6" },
     { name = "traitlets", specifier = ">=5.0.0" },
-    { name = "unxt-api", editable = "packages/unxt-api" },
     { name = "unxts-api", editable = "packages/unxts.api" },
     { name = "unxts-api", marker = "extra == 'all'", editable = "packages/unxts.api" },
     { name = "unxts-api", marker = "extra == 'workspace'", editable = "packages/unxts.api" },
@@ -4513,6 +4512,7 @@ test-all = [
     { name = "pytest-mpl", specifier = ">=0.17.0" },
     { name = "pytest-xdist", specifier = ">=3.6.1" },
     { name = "sybil", extras = ["pytest"], specifier = ">=9.2.0" },
+    { name = "unxt-api", editable = "packages/unxt-api" },
 ]
 test-ecosystem = [
     { name = "dwax", specifier = ">=0.1.0" },

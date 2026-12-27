@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import equinox as eqx
 import numpy as np
+import unxts.api as uapi
 import wadler_lindig_parts as wlp
 from astropy.units import (
     CompositeUnit,
@@ -18,7 +19,6 @@ from jaxtyping import Array
 
 from dataclassish import replace
 
-import unxt_api as uapi
 from .register_ufuncs import apply_ufunc
 from unxt.units import AbstractUnit, unit as parse_unit
 
@@ -279,8 +279,15 @@ class NumPyCompatMixin:
                         [1., 2., 3., 4.]], dtype=float32), unit='m')
 
         """
+        # The name alone is ambiguous: `np.linalg.trace` and `np.trace` work on
+        # different axes. So look it up in the submodule that defines it.
         xp = self.__array_namespace__()
-        xfunc = getattr(xp, func.__name__)
+        submodule = func.__module__.removeprefix("numpy").removeprefix(".")
+        if submodule:
+            xp = getattr(xp, submodule, None)
+        xfunc = getattr(xp, func.__name__, None)
+        if xfunc is None:
+            return NotImplemented
         return xfunc(*args, **kwargs)
 
     def __array_ufunc__(

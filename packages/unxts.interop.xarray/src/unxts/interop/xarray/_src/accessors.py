@@ -145,16 +145,11 @@ class UnxtDataArrayAccessor:
             msg = f"units must be a string, AbstractUnit, or Mapping, got {type(units)}"
             raise TypeError(msg)
 
-        # Discover unit attributes through the accessor property.
-        unit_attrs = self.units
+        # An explicit unit replaces the attribute, which then need not parse.
+        unit_attrs = extract_unit_attributes(self._da, skip=units)
 
         # Merge: explicit units override attributes
-        final_units: dict[Hashable, str | u.AbstractUnit | None] = {}
-        for name in set(list(unit_attrs.keys()) + list(units.keys())):
-            if name in units:
-                final_units[name] = units[name]
-            else:  # the loop walks the union, so it must be a unit attribute
-                final_units[name] = unit_attrs[name]
+        final_units = {**unit_attrs, **units}
 
         # Attach units
         return attach_units(self._da, final_units)
@@ -304,16 +299,11 @@ class UnxtDatasetAccessor:
             combined_units.update(unit_kwargs)
             units = combined_units
 
-        # Extract unit attributes
-        unit_attrs = extract_unit_attributes(self._ds)
+        # An explicit unit replaces the attribute, which then need not parse.
+        unit_attrs = extract_unit_attributes(self._ds, skip=units)
 
         # Merge: explicit units override attributes
-        final_units: dict[Hashable, u.AbstractUnit | str | None] = {}
-        for name in set(list(unit_attrs.keys()) + list(units.keys())):
-            if name in units:
-                final_units[name] = units[name]
-            else:  # the loop walks the union, so it must be a unit attribute
-                final_units[name] = unit_attrs[name]
+        final_units = {**unit_attrs, **units}
 
         # Attach units
         return attach_units(self._ds, final_units)

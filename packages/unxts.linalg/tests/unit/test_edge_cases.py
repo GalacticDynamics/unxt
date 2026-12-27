@@ -6,6 +6,7 @@ import numpy as np
 import plum
 import pytest
 import quax
+from astropy.units import UnitConversionError
 from jax.interpreters import ad
 from unxts.linalg import QuantityMatrix as QMat, UnitsMatrix, det, inv
 from unxts.linalg._src._det import _det_jvp
@@ -122,10 +123,10 @@ def test_det_of_a_quantity_matrix_requires_a_2d_unit_structure():
 # registered primitives
 
 
-def test_reduce_sum_over_an_unsupported_axis_combination():
-    """Summing both logical axes of a 2-D unit structure has no single unit."""
+def test_reduce_sum_over_incompatible_units():
+    """Entries with different dimensions have no sum."""
     qm = QMat(jnp.ones((2, 2)), (("m", "s"), ("m", "s")))
-    with pytest.raises(NotImplementedError, match="unsupported reduction"):
+    with pytest.raises(UnitConversionError, match="not convertible"):
         quax.quaxify(jnp.sum)(qm)
 
 

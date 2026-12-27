@@ -282,7 +282,7 @@ def test_all_lengths_convertible(length_unit, q):
     assert u.dimension_of(converted) == u.dimension("length")
 
 
-@given(velocity_unit=ust.units("velocity", max_complexity=1))
+@given(velocity_unit=ust.units("velocity"))
 def test_simple_velocity_units(velocity_unit):
     """Simple velocity units have expected dimension."""
     assert u.dimension_of(velocity_unit) == u.dimension("velocity")

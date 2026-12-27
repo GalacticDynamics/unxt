@@ -49,6 +49,11 @@ class StaticValue:
     (backed by a JAX array), whose ``==`` operator follows NumPy broadcasting
     rules and returns an element-wise boolean array.
 
+    Two `StaticValue` objects are equal when their dtype, shape and bytes are,
+    which is also what the hash uses. So ``1`` and ``1.0`` differ, as do ``0.0``
+    and ``-0.0``, because JAX must compile them separately. A NaN equals itself,
+    because otherwise `jax.jit` would compile again on every call.
+
     Examples
     --------
     >>> import numpy as np
@@ -60,6 +65,11 @@ class StaticValue:
     True
     >>> StaticValue(np.array([1.0, 2.0])) == StaticValue(np.array([9.0, 9.0]))
     False
+
+    >>> StaticValue(np.array(1.0)) == StaticValue(np.array(1))
+    False
+    >>> StaticValue(np.array(np.nan)) == StaticValue(np.array(np.nan))
+    True
 
     Equality with a NumPy array returns an element-wise boolean array
     (same as NumPy):
@@ -130,6 +140,10 @@ class StaticValue:
     # ==================================================
     # Python container API
 
+    def __bool__(self) -> bool:
+        # Without this, Python would answer with `__len__`.
+        return bool(self._array)
+
     def __len__(self) -> int:
         return len(self._array)
 
@@ -186,7 +200,11 @@ class StaticValue:
     @override
     def __eq__(self, other: object, /) -> bool | np.ndarray | Array:  # type: ignore[override]
         if isinstance(other, StaticValue):
-            return np.array_equal(self._array, other._array)
+            # The same three things that `__hash__` hashes.
+            a, b = self._array, other._array
+            return (
+                a.dtype == b.dtype and a.shape == b.shape and a.tobytes() == b.tobytes()
+            )
         if isinstance(other, Array):
             return self._array == other
         if isinstance(other, (np.ndarray, list, tuple)):
@@ -195,7 +213,7 @@ class StaticValue:
 
     def __ne__(self, other: object, /) -> bool | np.ndarray | Array:  # type: ignore[override]
         if isinstance(other, StaticValue):
-            return not bool(np.array_equal(self._array, other._array))
+            return not self == other
         if isinstance(other, Array):
             return self._array != other
         if isinstance(other, (np.ndarray, list, tuple)):
@@ -256,14 +274,12 @@ class StaticValue:
 
     def _binary_op(self, other: Any, op: Any) -> Any:
         if isinstance(other, StaticValue):
-            result = op(self._jnparray, jnp.asarray(other.array))
-            return StaticValue(np.asarray(result))
+            return StaticValue(op(self._array, other.array))
         return op(self._jnparray, other)
 
     def _rbinary_op(self, other: Any, op: Any) -> Any:
         if isinstance(other, StaticValue):
-            result = op(jnp.asarray(other.array), self._jnparray)
-            return StaticValue(np.asarray(result))
+            return StaticValue(op(other.array, self._array))
         return op(other, self._jnparray)
 
     def __add__(self, other: Any) -> Any:

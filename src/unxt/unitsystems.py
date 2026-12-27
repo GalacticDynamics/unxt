@@ -55,6 +55,8 @@ __all__ = (
 from .setup_package import install_import_hook
 
 with install_import_hook("unxt.unitsystems"):
+    from unxts.api import unitsystem_of
+
     from ._src.unitsystems import (
         NAMED_UNIT_SYSTEMS,
         UNITSYSTEMS_REGISTRY,
@@ -80,9 +82,8 @@ with install_import_hook("unxt.unitsystems"):
         planck,
         si,
         solarsystem,
-        unitsystem,  # TODO: move unitsystem to unxt_api
+        unitsystem,  # TODO: move unitsystem to unxts.api
     )
-    from unxt_api import unitsystem_of
 
 # Clean up the namespace
 del install_import_hook
