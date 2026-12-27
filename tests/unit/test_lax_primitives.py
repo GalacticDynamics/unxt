@@ -575,6 +575,39 @@ def test_scan_checks_units_inside_the_body():
         quax.quaxify(_scan_sum_squares)(u.Q(0.0, "m"), u.Q(jnp.arange(3.0), "m"))
 
 
+@pytest.mark.parametrize("jit", [False, True], ids=["eager", "jit"])
+@pytest.mark.parametrize("cls", [u.Q, u.Angle])
+@pytest.mark.parametrize(
+    ("step", "power", "want"),
+    [
+        (lambda c, x: (x, c), 1, [0.0, 1.0, 2.0]),
+        (lambda c, x: (x, c * x), 2, [0.0, 2.0, 6.0]),
+        (lambda c, x: (x, c * c), 2, [0.0, 1.0, 4.0]),
+    ],
+    ids=["previous", "times_previous", "previous_squared"],
+)
+def test_scan_from_a_plain_carry_gives_its_outputs_units(step, power, want, cls, jit):
+    """The body saw a plain carry, so outputs made from it had the wrong unit."""
+
+    def fn(xs):
+        return lax.scan(step, 0.0, xs)
+
+    f = quax.quaxify(jax.jit(fn) if jit else fn)
+    last, ys = f(cls(jnp.asarray([1.0, 2.0, 3.0]), "rad"))
+    assert isinstance(last, cls)
+    assert last.unit == u.unit("rad")
+    assert ys.unit == u.unit("rad") ** power
+    np.testing.assert_allclose(np.asarray(ys.value), want)
+
+
+def test_scan_from_a_plain_carry_adopts_the_unit():
+    """A plain start is in the carry's unit, like a plain branch of `jnp.where`."""
+    fn = lambda xs: lax.scan(lambda c, x: (x, c), 5.0, xs)[1]
+    got = quax.quaxify(fn)(u.Q(jnp.asarray([1.0, 2.0]), "km"))
+    assert got.unit == u.unit("km")
+    np.testing.assert_array_equal(np.asarray(got.value), [5.0, 1.0])
+
+
 @pytest.mark.parametrize("method", ["scan", "scan_unrolled", "sort", "compare_all"])
 @pytest.mark.parametrize("side", ["left", "right"])
 def test_searchsorted_converts_units(method, side):
