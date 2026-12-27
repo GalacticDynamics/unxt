@@ -48,22 +48,31 @@ needs a 2-D matrix
 inv on a QuantityMatrix requires uniform units (all entries equal)
 ```
 
-## Reordering or reducing needs uniform units
+## Comparing or adding entries needs convertible units
 
-An entry and its unit belong together, but functions such as `jnp.sort` compare the values only. For a matrix with mixed units they therefore raise an error. They work if all units are equal, or along a batch axis:
+An entry and its unit belong together, so an operation that moves entries moves their units too. This covers the transpose, `flip`, `roll`, `concatenate`, `split`, `reshape` and `ravel`.
+
+Functions such as `jnp.sort` compare or add entries along an axis. They first convert those entries to the unit of the first one, and raise an error if that is not possible:
 
 ```{code-block} python
->>> w = ul.QM(jnp.array([1.0, 2.0]), unit=("m", "km"))
+>>> w = ul.QM(jnp.array([3.0, 2.0]), unit=("m", "km"))
+>>> qnp.max(w)
+Quantity(Array(2000., dtype=float32), unit='m')
+>>> from astropy.units import UnitConversionError
 >>> try:
-...     qnp.sort(w)
-... except NotImplementedError as e:
-...     print("mixed units")
-mixed units
->>> qnp.sort(w.uconvert("m")).unit.to_string()
-'(m, m)'
+...     qnp.max(ul.QM(jnp.array([3.0, 2.0]), unit=("m", "s")))
+... except UnitConversionError:
+...     print("metres and seconds do not compare")
+metres and seconds do not compare
 ```
 
-This covers `sort`, `max`, `min`, `argmax`, `cumsum`, `reshape`, `ravel`, `fft`, and the decompositions `cholesky`, `eigh`, `lu`, `qr` and `svd`. The transpose, `flip`, `concatenate`, `split` and `prod` take the units along, and `sum` and `mean` convert the entries to a common unit, so they accept mixed units.
+This covers `sort`, `max`, `min`, `argmax`, `argmin`, `sum`, `mean`, `cumsum`, `fft` and `pad`. Only the units along the axis in question matter, and batch axes have no units.
+
+The decompositions differ in what they ask of the units:
+
+- `cholesky` needs units of the form `row[i] * row[j]`, as in a covariance matrix. Row `i` of the factor has the unit `row[i]`.
+- `qr` and `lu` need convertible units within each column. `R` and `U` have the units of the columns, and `Q` and `L` are dimensionless.
+- `eigh` and `svd` need convertible units throughout, because their vectors are orthonormal.
 
 ## `diag` under `jax.jit` needs uniform units
 

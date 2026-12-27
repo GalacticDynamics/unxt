@@ -94,20 +94,21 @@ def test_sum_and_mean(mixed):
 
 
 # =============================================================================
-# Operations that need one unit
+# Operations that compare or add entries
 
-NEED_ONE_UNIT = {
+COMBINE = {
     "sort": qnp.sort,
     "argsort": qnp.argsort,
     "argmax": qnp.argmax,
     "argmin": qnp.argmin,
     "max": qnp.max,
     "min": qnp.min,
+    "sum": qnp.sum,
     "cumsum": qnp.cumsum,
     "fft": qnp.fft.fft,
-    "pad": lambda x: qnp.pad(x, 1),
+    "rfft": qnp.fft.rfft,
     "top_k": lambda x: qlax.top_k(x, 1),
-    "dynamic_slice": lambda x: qlax.dynamic_slice(x, (0,), (1,)),
+    "dynamic_slice": lambda x: qlax.dynamic_slice(x, (1,), (1,)),
     ".max": lambda x: x.max(),
     ".min": lambda x: x.min(),
     ".argmax": lambda x: x.argmax(),
@@ -115,45 +116,91 @@ NEED_ONE_UNIT = {
 }
 
 
-@pytest.mark.parametrize("name", NEED_ONE_UNIT)
-def test_needs_one_unit(mixed, uniform, name):
-    func = NEED_ONE_UNIT[name]
-    with pytest.raises(NotImplementedError, match="Convert it to one unit first"):
-        func(mixed)
-
-    # With one unit it does what a `Quantity` does.
-    got, exp = func(uniform), func(u.Q(uniform.value, "m"))
+@pytest.mark.parametrize("wrap", [lambda f: f, jax.jit], ids=["eager", "jit"])
+@pytest.mark.parametrize("name", COMBINE)
+def test_combining_converts_to_the_first_unit(mixed, name, wrap):
+    """The result is that of a `Quantity` with the same entries, in one unit."""
+    func = wrap(COMBINE[name])
+    got, exp = func(mixed), func(u.Q(jnp.array([1.0, 2000.0]), "m"))
+    is_q = lambda x: isinstance(x, u.AbstractQuantity)
     for g, e in zip(
-        jax.tree.leaves(got, is_leaf=lambda x: isinstance(x, u.AbstractQuantity)),
-        jax.tree.leaves(exp, is_leaf=lambda x: isinstance(x, u.AbstractQuantity)),
+        jax.tree.leaves(got, is_leaf=is_q),
+        jax.tree.leaves(exp, is_leaf=is_q),
         strict=True,
     ):
         if isinstance(g, QM):
-            assert g.unit == UnitsMatrix.full(g.shape, "m")
-            np.testing.assert_allclose(g.value, e.value)
+            check(g, e.value, ("m",) * g.shape[-1])
         elif isinstance(g, u.Q):
             check(g, e.value, "m")
         else:
             np.testing.assert_allclose(g, e)
 
 
-@pytest.mark.parametrize("name", ["ravel", "flatten"])
-def test_flattening(matrix, name):
-    with pytest.raises(NotImplementedError):
-        getattr(matrix, name)()
-    same = QM(matrix.value, unit=(("m", "m"), ("m", "m")))
-    check(getattr(same, name)(), [1, 2, 3, 4], ("m",) * 4)
+@pytest.mark.parametrize("name", COMBINE)
+def test_combining_inconvertible_units_raises(name):
+    x = QM(jnp.array([1.0, 2.0]), unit=("m", "s"))
+    with pytest.raises(UnitConversionError, match="must be convertible"):
+        COMBINE[name](x)
 
 
-def test_reshape_and_squeeze(matrix, mixed):
-    with pytest.raises(NotImplementedError):
-        matrix.reshape(4)
-    same = QM(matrix.value, unit=(("m", "m"), ("m", "m")))
-    check(same.reshape((1, 4)), [[1, 2, 3, 4]], (("m",) * 4,))
+def test_combining_along_one_axis_needs_no_more():
+    """Along the columns only the units within each column must agree."""
+    x = QM(jnp.array([[2.0, 5.0], [1.0, 3000.0]]), unit=(("m", "s"), ("km", "ms")))
+    unit = (("m", "s"), ("m", "s"))
+    check(qnp.sort(x, axis=0), [[2, 3], [1000, 5]], unit)
+    check(qnp.cumsum(x, axis=0), [[2, 5], [1002, 8]], unit)
+    check(qnp.max(x, axis=0), [1000, 5], ("m", "s"))
+    np.testing.assert_array_equal(qnp.argmax(x, axis=0), [1, 0])
+    with pytest.raises(UnitConversionError):
+        qnp.sort(x, axis=1)
+
+
+# =============================================================================
+# Reshaping
+
+
+def test_reshape_moves_the_units(matrix, mixed):
+    units = ("m", "s", "kg", "km")
+    check(matrix.ravel(), [1, 2, 3, 4], units)
+    check(matrix.flatten(), [1, 2, 3, 4], units)
+    check(matrix.reshape(4, order="F"), [1, 3, 2, 4], ("m", "kg", "s", "km"))
+    check(matrix.reshape((1, 4)), [[1, 2, 3, 4]], (units,))
+    check(matrix.ravel().reshape(2, 2), matrix.value, (("m", "s"), ("kg", "km")))
     # Only a batch axis comes and goes.
     check(mixed.reshape(1, 2), [[1, 2]], ("m", "km"))
     check(mixed.reshape(1, 2).squeeze(), [1, 2], ("m", "km"))
     check(qnp.broadcast_to(mixed, (3, 2)), [[1, 2]] * 3, ("m", "km"))
+
+
+def test_reshape_and_squeeze_to_a_quantity():
+    one = QM(jnp.array([[3.0]]), unit=(("m",),))
+    check(one.reshape(()), 3, "m")
+    check(one.squeeze(), 3, "m")
+    check(one.squeeze(0), [3], ("m",))
+
+
+def test_reshape_keeps_the_batch_axes_apart():
+    x = QM(jnp.arange(8.0).reshape(2, 2, 2), unit=(("m", "s"), ("kg", "km")))
+    check(x.reshape(2, 4), x.value.reshape(2, 4), ("m", "s", "kg", "km"))
+
+
+def test_reshape_into_batch_axes(batch, mixed):
+    """There one unit must do for all entries."""
+    both = qnp.stack([mixed, mixed])
+    check(both.ravel(), [1, 2000, 1, 2000], ("m",) * 4)
+    with pytest.raises(UnitConversionError, match="must be convertible"):
+        batch.ravel()
+
+
+def test_broadcast_along_a_new_logical_axis(matrix):
+    column = QM(jnp.array([1.0, 2.0]), unit=("m", "s"))
+    check(qnp.expand_dims(column, 1), [[1], [2]], (("m",), ("s",)))
+    into = quax.quaxify(lambda x: jax.lax.broadcast_in_dim(x, (2, 3), (0,)))
+    check(into(column), [[1] * 3, [2] * 3], (("m",) * 3, ("s",) * 3))
+    # The units would depend on the first of three axes.
+    into = quax.quaxify(lambda x: jax.lax.broadcast_in_dim(x, (2, 1, 1), (0,)))
+    with pytest.raises(UnitConversionError):
+        into(column)
 
 
 @pytest.mark.parametrize(
@@ -177,28 +224,90 @@ def test_batch_argmax_and_pad(batch):
     check(qlax.dynamic_slice(batch, (1, 0), (1, 2)), [[3, 2]], ("m", "s"))
 
 
-def test_pad_with_a_quantity(uniform, mixed):
+def test_pad(mixed, matrix):
+    check(qnp.pad(mixed, 1), [0, 1, 2000, 0], ("m",) * 4)
     pad = quax.quaxify(lambda x, v: jax.lax.pad(x, v, [(0, 1, 0)]))
-    check(pad(uniform, u.Q(1.0, "km")), [3, 1, 1000], ("m",) * 3)
-    with pytest.raises(NotImplementedError):
-        pad(mixed, u.Q(1.0, "km"))
+    check(pad(mixed, u.Q(1.0, "km")), [1, 2000, 1000], ("m",) * 3)
+    with pytest.raises(UnitConversionError):
+        qnp.pad(matrix, 1)
 
 
-def test_decompositions(matrix):
-    value = jnp.array([[4.0, 1.0], [1.0, 3.0]])
-    same = QM(value, unit=(("m2", "m2"), ("m2", "m2")))
+# =============================================================================
+# Decompositions
 
-    lower = qnp.linalg.cholesky(same)
-    check(lower, jnp.linalg.cholesky(value), (("m", "m"), ("m", "m")))
-    _, r = qnp.linalg.qr(same)
-    check(r, jnp.linalg.qr(value)[1], (("m2", "m2"), ("m2", "m2")))
-    s = qnp.linalg.svd(same, compute_uv=False)
-    check(s, jnp.linalg.svd(value, compute_uv=False), "m2")
+SCALE = np.array([1.0, 1000.0, 60.0])  # of "m", "km" and "min" in SI
 
-    for func in (qnp.linalg.cholesky, qnp.linalg.qr, qnp.linalg.svd):
-        # `cholesky` first adds the transpose, which already fails.
-        with pytest.raises((NotImplementedError, UnitConversionError)):
-            func(matrix)
+
+def test_cholesky_has_the_unit_of_the_row():
+    si = np.array([[4.0, 2.0, 1.0], [2.0, 10.0, 3.0], [1.0, 3.0, 6.0]])
+    names = ("m", "km", "min")
+    x = QM(
+        jnp.asarray(si / np.outer(SCALE, SCALE)),
+        unit=tuple(tuple(f"{a} {b}" for b in names) for a in names),
+    )
+    lower = qnp.linalg.cholesky(x)
+    assert lower.unit == UnitsMatrix(tuple((n,) * 3 for n in names))
+    np.testing.assert_allclose(
+        lower.value * SCALE[:, None], np.linalg.cholesky(si), rtol=1e-5
+    )
+    back = (lower @ lower.T).uconvert(x.unit)
+    np.testing.assert_allclose(back.value, x.value, rtol=1e-5)
+
+
+def test_cholesky_with_other_units_raises():
+    x = QM(jnp.eye(2), unit=(("m2", "kg"), ("kg", "s2")))
+    with pytest.raises(UnitConversionError, match=r"row\[i\] \* row\[j\]"):
+        qnp.linalg.cholesky(x)
+
+
+@pytest.mark.parametrize("shape", [(3, 2), (2, 2), (2, 3)])
+def test_qr_and_lu_have_the_units_of_the_columns(shape):
+    si = np.array([[1.0, 2.0, 5.0], [4.0, 3.0, 1.0], [2.0, 7.0, 3.0]])
+    si = si[: shape[0], : shape[1]]
+    cols = ("m", "s", "kg")[: shape[1]]
+    # The second row is in other, but convertible, units.
+    rows = [cols] * shape[0]
+    rows[1] = ("km", "ms", "g")[: shape[1]]
+    value = si.copy()
+    value[1] /= np.array([1e3, 1e-3, 1e-3])[: shape[1]]
+    x = QM(jnp.asarray(value), unit=tuple(rows))
+    k = min(shape)
+
+    q, r = qnp.linalg.qr(x)
+    assert q.unit == u.unit("")
+    assert r.unit == UnitsMatrix((cols,) * k)
+    np.testing.assert_allclose(q.value @ r.value, si, rtol=1e-5)
+
+    packed, _, perm = quax.quaxify(jax.lax.linalg.lu)(x)
+    exp = tuple(
+        tuple("" if j < i else c for j, c in enumerate(cols)) for i in range(shape[0])
+    )
+    assert packed.unit == UnitsMatrix(exp)
+    lower = np.tril(packed.value, -1)[:, :k] + np.eye(shape[0], k)
+    upper = np.triu(packed.value)[:k]
+    np.testing.assert_allclose(lower @ upper, si[np.asarray(perm)], rtol=1e-5)
+
+
+@pytest.mark.parametrize("name", ["qr", "svd", "eigh"])
+def test_orthonormal_factors_need_convertible_units(name):
+    func = getattr(qnp.linalg, name)
+    with pytest.raises(UnitConversionError):
+        func(QM(jnp.eye(2), unit=(("m2", "m s"), ("m s", "s2"))))
+
+
+def test_svd_and_eigh_convert_to_one_unit():
+    si = jnp.array([[4.0, 1000.0], [1000.0, 3e6]])
+    x = QM(jnp.array([[4.0, 1.0], [1.0, 3.0]]), unit=(("m2", "m km"), ("m km", "km2")))
+    s = qnp.linalg.svd(x, compute_uv=False)
+    np.testing.assert_allclose(s.ustrip("m2")[0], jnp.linalg.svd(si)[1][0], rtol=1e-5)
+    w, _ = qnp.linalg.eigh(x)
+    np.testing.assert_allclose(
+        w.ustrip("m2")[-1], jnp.linalg.eigh(si)[0][-1], rtol=1e-5
+    )
+
+
+# =============================================================================
+# Scatter
 
 
 def test_scatter_add_refuses(mixed):
