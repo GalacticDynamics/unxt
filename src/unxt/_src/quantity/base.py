@@ -1460,6 +1460,38 @@ class _QuantityIndexUpdateHelper(_IndexUpdateHelper):
         return f"_QuantityIndexUpdateHelper({self.array!r})"
 
 
+def update_value(name: str, operand: AbstractQuantity, updates: Any, /) -> ArrayLike:
+    """Return the value of ``updates`` in the unit of ``operand``.
+
+    ``x.at[...]`` keeps the dtype of ``x``. An integer ``x`` would cut 1.5 km to
+    1 km, so there the conversion must multiply by a whole number, as from km to
+    m. That depends on the units alone, so it does not change under `jax.jit`.
+    """
+    unit_x, unit_y = operand.unit, getattr(updates, "unit", None)
+    if (
+        unit_y is None
+        or unit_x == unit_y
+        or not jnp.issubdtype(operand.dtype, jnp.integer)
+    ):
+        return uapi.ustrip(unit_x, updates)
+    factor = uapi.uconvert_value(unit_x, unit_y, 1.0)
+    whole = round(float(factor))
+    if not (
+        0 < whole <= jnp.iinfo(operand.dtype).max
+        and np.isclose(factor, whole, rtol=1e-12, atol=0)
+    ):
+        msg = (
+            f"{name}: an integer quantity in {unit_x.to_string()!r} cannot hold "
+            f"every update in {unit_y.to_string()!r}. Convert the quantity to a "
+            f"float dtype, or the update to {unit_x.to_string()!r}, first."
+        )
+        raise TypeError(msg)
+    value = jnp.asarray(uapi.ustrip(updates))
+    if jnp.issubdtype(value.dtype, jnp.integer):
+        value = value.astype(operand.dtype)  # e.g. int8 cannot hold the factor
+    return value * jnp.asarray(whole, dtype=value.dtype)
+
+
 class _QuantityIndexUpdateRef(_IndexUpdateRef):
     # This is a subclass of `_IndexUpdateRef` that is used to implement the `at`
     # attribute of `AbstractQuantity`. See also `_QuantityIndexUpdateHelper`.
@@ -1496,7 +1528,7 @@ class _QuantityIndexUpdateRef(_IndexUpdateRef):
     def set(self, values: AbstractQuantity, **kw: Any) -> AbstractQuantity:  # type: ignore[override]
         # TODO: by quaxified super
         value = self.array.value.at[self.index].set(
-            uapi.ustrip(self.array.unit, values), **kw
+            update_value("x.at[...].set", self.array, values), **kw
         )
         return revalue(self.array, value)
 
@@ -1514,7 +1546,7 @@ class _QuantityIndexUpdateRef(_IndexUpdateRef):
     def add(self, values: AbstractQuantity, **kw: Any) -> AbstractQuantity:  # type: ignore[override]
         # TODO: by quaxified super
         value = self.array.value.at[self.index].add(
-            uapi.ustrip(self.array.unit, values), **kw
+            update_value("x.at[...].add", self.array, values), **kw
         )
         return revalue(self.array, value)
 

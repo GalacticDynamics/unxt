@@ -34,7 +34,7 @@ from unxts.api import (
 
 import quaxed.lax as qlax
 
-from .base import AbstractQuantity as ABCQ, revalue  # noqa: N814
+from .base import AbstractQuantity as ABCQ, revalue, update_value  # noqa: N814
 from .base_angle import AbstractAngle
 from .flag import AllowValue
 from .quantity import Q, Quantity
@@ -5100,11 +5100,26 @@ def scatter_p_qvq(
     >>> quax.quaxify(lambda x, y: x.at[1].set(y))(x, u.Q(500.0, "m"))
     Quantity(Array([1. , 0.5, 3. ], dtype=float32), unit='km')
 
+    An integer quantity keeps its dtype, so the update must convert to a whole
+    number whatever its value:
+
+    >>> x = u.Q(jnp.array([1, 2, 3]), "m")
+    >>> x.at[1].set(u.Q(5, "km"))
+    Quantity(Array([   1, 5000,    3], dtype=int32), unit='m')
+
+    >>> try:
+    ...     x.at[1].set(u.Q(5, "cm"))
+    ... except TypeError as e:
+    ...     print(str(e).split(". ")[0])
+    x.at[...].set: an integer quantity in 'm' cannot hold every update in 'cm'
+
     """
     _require_one_unit("x.at[...].set", operand, updates)
     operand = _as_traceable(operand)
     operand_v, updates_v = promote_dtypes_if_needed(
-        (operand.dtype, updates.dtype), ustrip(operand), ustrip(operand.unit, updates)
+        (operand.dtype, updates.dtype),
+        ustrip(operand),
+        update_value("x.at[...].set", operand, updates),
     )
     return revalue(
         operand, lax.scatter_p.bind(operand_v, scatter_indices, updates_v, **kw)
@@ -5164,7 +5179,10 @@ def scatter_add_p_qvq(
     return revalue(
         operand,
         lax.scatter_add_p.bind(
-            ustrip(operand), scatter_indices, ustrip(operand.unit, updates), **kw
+            ustrip(operand),
+            scatter_indices,
+            update_value("x.at[...].add", operand, updates),
+            **kw,
         ),
     )
 

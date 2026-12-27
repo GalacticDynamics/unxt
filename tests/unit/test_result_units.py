@@ -281,3 +281,60 @@ def test_rounding_keeps_a_chosen_unit():
     got = qnp.ceil(u.Q(5.0, "km") / u.Q(300.0, "m"))
     assert got.unit == u.unit("")
     np.testing.assert_allclose(got.value, 17)
+
+
+UPDATES = [
+    pytest.param(lambda x, y: x.at[0].set(y), id="at-set"),
+    pytest.param(lambda x, y: x.at[0].add(y), id="at-add"),
+    pytest.param(lambda x, y: qnp.asarray(x).at[0].set(y), id="quaxed-at-set"),
+    pytest.param(
+        lambda x, y: qlax.scatter(x, *SCATTER_0, y[None], DNUMS), id="scatter"
+    ),
+    pytest.param(
+        lambda x, y: qlax.scatter_add(x, *SCATTER_0, y[None], DNUMS), id="scatter-add"
+    ),
+]
+SCATTER_0 = (jnp.array([[0]]),)
+DNUMS = jax.lax.ScatterDimensionNumbers((), (0,), (0,))
+
+
+@pytest.mark.parametrize("wrap", [lambda f: f, jax.jit], ids=["eager", "jit"])
+@pytest.mark.parametrize("update", UPDATES)
+@pytest.mark.parametrize("value", [1500, 2000])
+def test_integer_update_that_may_not_fit_raises(update, value, wrap):
+    """The units decide, not the value, so eager and jit agree."""
+    x = u.Q(jnp.array([0, 2]), "km")
+    with pytest.raises(TypeError, match="cannot hold every update in 'm'"):
+        wrap(update)(x, u.Q(jnp.array(value), "m"))
+
+
+@pytest.mark.parametrize("wrap", [lambda f: f, jax.jit], ids=["eager", "jit"])
+@pytest.mark.parametrize("update", UPDATES)
+def test_integer_update_by_a_whole_factor_is_exact(update, wrap):
+    # exact in integers, whatever the precision of floats
+    x = u.Q(jnp.array([0, 2]), "mm")
+    got = wrap(update)(x, u.Q(jnp.array(16779), "m"))
+    assert got.dtype == x.dtype
+    assert got.unit == x.unit
+    np.testing.assert_array_equal(got.value, [16779000, 2])
+
+
+@pytest.mark.parametrize("dtype", ["int8", "int16"])
+def test_integer_update_in_a_smaller_dtype_does_not_overflow(dtype):
+    x = u.Q(jnp.array([0, 2]), "m")
+    got = x.at[0].set(u.Q(jnp.array(5, dtype), "km"))
+    np.testing.assert_array_equal(got.value, [5000, 2])
+
+
+def test_integer_update_with_a_factor_too_big_for_the_dtype_raises():
+    x = u.Q(jnp.array([0, 2], "int8"), "m")
+    with pytest.raises(TypeError, match="cannot hold every update"):
+        x.at[0].set(u.Q(jnp.array(1, "int8"), "km"))
+
+
+def test_other_updates_convert_as_before():
+    ints, floats = u.Q(jnp.array([1, 2]), "km"), u.Q([1.0, 2.0], "km")
+    np.testing.assert_array_equal(ints.at[0].set(u.Q(7, "km")).value, [7, 2])
+    np.testing.assert_allclose(floats.at[0].set(u.Q(1500, "m")).value, [1.5, 2])
+    with pytest.raises(UnitConversionError):
+        ints.at[0].set(u.Q(7, "s"))
