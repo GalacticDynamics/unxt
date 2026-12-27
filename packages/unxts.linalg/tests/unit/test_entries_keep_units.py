@@ -256,6 +256,26 @@ def test_uconvert_relabels():
     np.testing.assert_allclose(got.value, [2])
 
 
+@pytest.mark.parametrize(
+    ("value", "units", "to", "exp"),
+    [
+        ([-2.5, 3.0], ("mag(ct / s)", "km"), ("dex(ct / s)", "m"), [1.0, 3000.0]),
+        (
+            [[-2.5, 3.0], [1.0, -5.0]],
+            (("mag(ct / s)", "km"), ("s", "mag(ct / s)")),
+            (("dex(ct / s)", "m"), ("ms", "dex(ct / s)")),
+            [[1.0, 3000.0], [1000.0, 2.0]],
+        ),
+    ],
+    ids=["vector", "matrix"],
+)
+def test_uconvert_logarithmic_units(value, units, to, exp):
+    """A logarithmic unit is not a factor away from another, unlike km from m."""
+    got = QM(jnp.array(value), unit=units).uconvert(UnitsMatrix(to))
+    assert got.unit == UnitsMatrix(to)
+    np.testing.assert_allclose(got.value, exp, rtol=1e-6)
+
+
 def test_uconvert_to_another_shape_raises(mixed):
     with pytest.raises(ValueError, match="their shapes differ"):
         mixed.uconvert(UnitsMatrix(("m",)))
