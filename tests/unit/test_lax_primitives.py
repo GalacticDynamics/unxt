@@ -664,6 +664,13 @@ def test_static_quantity_with_a_plain_array_gives_a_quantity(fn, jit):
     np.testing.assert_array_equal(np.asarray(got.value), [1.0, 2.0, 0.0])
 
 
+def test_scatter_refuses_a_unit_per_entry():
+    """Entries would move without their units; `unxts.linalg` has such a class."""
+    q = u.Q._mk(value=jnp.ones(2), unit=(u.unit("m"), u.unit("s")))
+    with pytest.raises(NotImplementedError, match="a unit for each entry"):
+        quax.quaxify(jnp.zeros(2).at[::-1].set)(q)
+
+
 @pytest.mark.parametrize("method", ["scan", "scan_unrolled", "sort", "compare_all"])
 @pytest.mark.parametrize("side", ["left", "right"])
 def test_searchsorted_converts_units(method, side):
