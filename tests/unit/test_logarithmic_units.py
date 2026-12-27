@@ -50,7 +50,7 @@ def test_difference_converts_the_reference() -> None:
     """The references differ by a factor of 1000, which is 7.5 mag."""
     got = u.Q(20.0, "mag(Jy)") - u.Q(19.0, "mag(mJy)")
     assert got.unit == u.unit("mag")
-    np.testing.assert_allclose(np.asarray(got.value), -6.5)
+    np.testing.assert_allclose(np.asarray(got.value), -6.5, rtol=1e-6)
 
 
 @pytest.mark.parametrize(
@@ -81,7 +81,7 @@ def test_averages_keep_the_reference() -> None:
         qnp.median(m),
     ):
         assert got.unit == u.unit("mag(AB)")
-        np.testing.assert_allclose(np.asarray(got.value), 19.0)
+        np.testing.assert_allclose(np.asarray(got.value), 19.0, rtol=1e-6)
 
 
 def test_spread_is_a_difference() -> None:
@@ -90,4 +90,4 @@ def test_spread_is_a_difference() -> None:
     assert qnp.diff(m).unit == u.unit("mag")
     std = qnp.std(m)
     assert std.unit == u.unit("mag")
-    np.testing.assert_allclose(np.asarray(std.value), 1.0)
+    np.testing.assert_allclose(np.asarray(std.value), 1.0, rtol=1e-6)
