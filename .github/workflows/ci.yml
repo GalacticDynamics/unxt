@@ -732,11 +732,6 @@ jobs:
           - unxts.interop.xarray
           - unxts.linalg
           - unxts.parametric
-        include:
-          # These tests check the message of an error that `unxt` raises. Older
-          # versions raise a different one.
-          - package: unxts.linalg
-            pytest-args: --ignore=packages/unxts.linalg/tests/unit/test_scatter.py
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -779,10 +774,8 @@ jobs:
         if: steps.oldest.outputs.released
         env:
           PACKAGE: ${{ matrix.package }}
-          PYTEST_ARGS: ${{ matrix.pytest-args }}
         run: |
-          # `PYTEST_ARGS` is unquoted because it can be empty.
-          .venv/bin/pytest "packages/$PACKAGE/tests" $PYTEST_ARGS -n logical --dist=loadfile
+          .venv/bin/pytest "packages/$PACKAGE/tests" -n logical --dist=loadfile
 
   test-newest:
     name: Newest supported deps
