@@ -23,7 +23,7 @@ classifiers = [
 dependencies = [
   "astropy>=7.1",
   "gala>=1.8; sys_platform != 'win32'",
-  "unxt>=2.0.0",
+  "unxt>=2.3.0",
 ]
 description = "gala integration for unxt (canonical: unxts.interop.gala)"
 dynamic = ["version"]

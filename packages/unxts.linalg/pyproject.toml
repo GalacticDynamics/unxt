@@ -18,7 +18,7 @@ classifiers = [
   "Typing :: Typed",
 ]
 dependencies = [
-  "unxt>=2.0.0",
+  "unxt>=2.3.0",
   "equinox>=0.11.8",
   "jaxtyping>=0.2.34",
   # See the root `pyproject.toml`: 2.10.0's compiled `Function` breaks `jax.jit`.
