@@ -122,6 +122,8 @@ Quantity(Array([1.   , 2.   , 0.301, 4.   ], dtype=float32), unit='m')
 
 ```
 
+An update never changes the dtype. An integer quantity in km can therefore take 2000 m, which is exactly 2 km, but 1500 m raises an error, because integers would cut it to 1 km. Under `jax.jit` the value of an argument is not known, so there only conversions by a whole number work, such as km to m. For any other update, convert the quantity to a float dtype first.
+
 For structural edits, `dataclasses.replace` (or `dataclassish.replace`) works on a quantity like any other dataclass:
 
 ```{code-block} python

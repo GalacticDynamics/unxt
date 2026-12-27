@@ -7,11 +7,10 @@ objects.
 
 Supported transforms:
   - JIT via MLIR lowering that delegates to ``jnp.linalg.det``
-  - Forward-mode autodiff (JVP): d(det A)(dA) = det(A) · tr(A⁻¹ dA)
+  - Forward-mode autodiff (JVP): that of ``jnp.linalg.det``, which also holds for
+    a singular matrix
   - Reverse-mode autodiff (VJP): derived automatically from JVP via
-    transposition — no explicit transpose rule needed because the JVP tangent
-    only uses existing primitives (linalg.solve, trace, mul) that already
-    carry transpose rules.
+    transposition — no explicit transpose rule needed.
   - Batching (vmap): move the batch axis to the front and call det_p; the MLIR
     lowering handles any (*batch, n, n) shape natively.
 """
@@ -141,29 +140,18 @@ jax_mlir.register_lowering(
 
 # ── 4. Forward-mode differentiation (JVP) ────────────────────────────────
 #
-# Jacobi's formula: d(det A)(dA) = det(A) · tr(A⁻¹ dA)
-#
-# We use `jnp.linalg.solve(A, dA)` to compute A⁻¹ dA without explicitly
-# forming the inverse — more numerically stable.  The tangent uses only
-# existing JAX primitives (solve, trace, scalar mul), so JAX derives the
-# reverse-mode (VJP) rule automatically via transposition; no explicit
-# `ad.primitive_transposes` registration is needed.
+# The derivative is the matrix of cofactors. `jnp.linalg.det` computes it without
+# dividing by ``det(A)``, so it also holds for a singular matrix, where Jacobi's
+# formula ``det(A) tr(A^-1 dA)`` gives NaN. JAX transposes it for reverse mode.
 
 
 def _det_jvp(primals: tuple, tangents: tuple) -> tuple:
     (x,) = primals
     (dx,) = tangents
-    primal_out = det_p.bind(x)
     if type(dx) is jax_ad.Zero:  # pylint: disable=unidiomatic-typecheck  # exact sentinel
-        tangent_out = lax.full_like(primal_out, 0.0)
-    else:
-        # tr(A⁻¹ dA) via solve — avoids explicit matrix inversion.
-        # Trace the two *matrix* axes (last two), not the default (0, 1),
-        # so batched operands (*batch, n, n) differentiate correctly.
-        tangent_out = primal_out * jnp.trace(
-            jnp.linalg.solve(x, dx), axis1=-2, axis2=-1
-        )
-    return primal_out, tangent_out
+        primal_out = det_p.bind(x)
+        return primal_out, lax.full_like(primal_out, 0.0)
+    return jax.jvp(jnp.linalg.det, (x,), (dx,))
 
 
 jax_ad.primitive_jvps[det_p] = _det_jvp

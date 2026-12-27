@@ -14,6 +14,7 @@ __all__ = ("AbstractQuantity", "is_any_quantity")
 import contextlib
 import functools as ft
 from collections.abc import Callable, Mapping
+from fractions import Fraction
 from types import ModuleType
 from typing import (
     TYPE_CHECKING,
@@ -45,6 +46,7 @@ from dataclassish import field_items
 from .mixins import AstropyQuantityCompatMixin, IPythonReprMixin, NumPyCompatMixin
 from .value import StaticValue, custom_pdoc_no_kind, custom_pdoc_noarray
 from unxt._src import fmt  # noqa: F401  # registers ``abbrev`` and the aliases
+from unxt._src.utils import known_value
 from unxt.config import config
 from unxt.units import AbstractUnit
 
@@ -1460,6 +1462,86 @@ class _QuantityIndexUpdateHelper(_IndexUpdateHelper):
         return f"_QuantityIndexUpdateHelper({self.array!r})"
 
 
+def _exact_ratio(factor: float, /) -> Fraction | None:
+    """Return the fraction that a conversion factor stands for, if it is simple.
+
+    A factor such as 0.001, as from m to km, is not exact as a float.
+
+    >>> _exact_ratio(0.001), _exact_ratio(1 / 3.6)
+    (Fraction(1, 1000), Fraction(5, 18))
+
+    >>> _exact_ratio(3.141592653589793 / 180) is None
+    True
+
+    """
+    options = [Fraction(factor).limit_denominator(10_000), Fraction(round(factor))]
+    if factor < 1:
+        options.append(Fraction(1, round(1 / factor)))
+    close = (x for x in options if np.isclose(float(x), factor, rtol=1e-14, atol=0))
+    return next(close, None)
+
+
+def update_value(name: str, operand: AbstractQuantity, updates: Any, /) -> ArrayLike:
+    """Return the value of ``updates`` in the unit of ``operand``.
+
+    ``x.at[...]`` keeps the dtype of ``x``. An integer ``x`` would cut 1.5 km to
+    1 km, so there an update that is not a whole number raises an error. Under
+    `jax.jit` the values are not known, so there the conversion itself must keep
+    whole numbers whole, as from km to m. A check when the compiled function runs
+    would need a host callback, which `jax.export` cannot export.
+    """
+    unit_x, unit_y = operand.unit, getattr(updates, "unit", None)
+    if (
+        unit_y is None
+        or unit_x == unit_y
+        or not jnp.issubdtype(operand.dtype, jnp.integer)
+    ):
+        return uapi.ustrip(unit_x, updates)
+
+    msg = (
+        f"{name}: an integer quantity in {unit_x.to_string()!r} cannot hold this "
+        f"update in {unit_y.to_string()!r} exactly. Convert the quantity to a float "
+        "dtype first."
+    )
+    value = uapi.ustrip(updates)
+    traced = (known := known_value(value)) is None
+    if not traced:
+        value = known
+    traced_msg = (
+        f"{msg} The update is not known under `jax.jit` or `jax.vmap`, so it cannot "
+        "be checked."
+    )
+    plain = isinstance(unit_x, AbstractUnit) and isinstance(unit_y, AbstractUnit)
+    if jnp.issubdtype(value.dtype, jnp.inexact) or not plain:
+        if traced:
+            raise TypeError(traced_msg)
+        converted = np.asarray(uapi.uconvert_value(unit_x, unit_y, value))
+        value = np.round(converted)
+        # the conversion itself may be off by a rounding error
+        tol = 4 * np.finfo(value.dtype).eps * np.abs(converted)
+        inexact = ~(np.abs(converted - value) <= tol)
+    else:
+        # in integers, as float32 is not exact above 2**24
+        value = value.astype(jnp.promote_types(value.dtype, operand.dtype))
+        ratio = _exact_ratio(float(uapi.uconvert_value(unit_x, unit_y, 1.0)))
+        if (
+            ratio is None
+            or ratio.numerator > jnp.iinfo(operand.dtype).max
+            or ratio.denominator > jnp.iinfo(value.dtype).max
+        ):
+            raise TypeError(msg)
+        if ratio.denominator == 1:  # always exact, so no check at run time
+            return (value * ratio.numerator).astype(operand.dtype)
+        if traced:
+            raise TypeError(traced_msg)
+        inexact = value % ratio.denominator != 0
+        value = value // ratio.denominator * ratio.numerator
+
+    if np.any(inexact):
+        raise ValueError(msg)
+    return value.astype(operand.dtype)
+
+
 class _QuantityIndexUpdateRef(_IndexUpdateRef):
     # This is a subclass of `_IndexUpdateRef` that is used to implement the `at`
     # attribute of `AbstractQuantity`. See also `_QuantityIndexUpdateHelper`.
@@ -1496,7 +1578,7 @@ class _QuantityIndexUpdateRef(_IndexUpdateRef):
     def set(self, values: AbstractQuantity, **kw: Any) -> AbstractQuantity:  # type: ignore[override]
         # TODO: by quaxified super
         value = self.array.value.at[self.index].set(
-            uapi.ustrip(self.array.unit, values), **kw
+            update_value("x.at[...].set", self.array, values), **kw
         )
         return revalue(self.array, value)
 
@@ -1514,7 +1596,7 @@ class _QuantityIndexUpdateRef(_IndexUpdateRef):
     def add(self, values: AbstractQuantity, **kw: Any) -> AbstractQuantity:  # type: ignore[override]
         # TODO: by quaxified super
         value = self.array.value.at[self.index].add(
-            uapi.ustrip(self.array.unit, values), **kw
+            update_value("x.at[...].add", self.array, values), **kw
         )
         return revalue(self.array, value)
 
