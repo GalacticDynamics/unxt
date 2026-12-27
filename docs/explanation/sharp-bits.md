@@ -91,6 +91,27 @@ u.uconvert("deg", u.Q(3.14159, "rad"))
 
 The NumPy entry points (`np.deg2rad(q)`, `np.rad2deg(q)`) _are_ handled correctly: they convert the angle, and raise on a non-angle quantity.
 
+## Magnitudes subtract to a plain `mag`
+
+A unit such as `mag(AB)` or `dex(cm/s2)` measures a position on a logarithmic scale with a reference level. The difference of two positions has no reference level, so it is a plain `mag` or `dex`, and adding one to a position gives a position:
+
+```python
+m1, m2 = u.Q(20.0, "mag(AB)"), u.Q(19.0, "mag(AB)")
+
+assert (m1 - m2).unit == u.unit("mag")
+assert (m2 + (m1 - m2)).unit == u.unit("mag(AB)")
+```
+
+A sum of two positions keeps the unit of the first, so that averages such as `(m1 + m2) / 2` come out as `mag(AB)`. This differs from `astropy`, which labels the sum `mag(AB2)` and works out the label again when you divide by 2. `unxt` can't do that, because under `jit` the 2 is not known. For the same reason, scaling a magnitude leaves its unit alone.
+
+Adding a flux to a magnitude raises an error, as in `astropy`. Convert one of them first.
+
+`jnp.isclose` and `jnp.allclose` don't work on such units, because they compare the difference with a fraction of the position. Compare the difference with a `mag` instead:
+
+```python
+assert abs(m1 - m2) < u.Q(1.5, "mag")
+```
+
 ## `frexp` and `ldexp` are unsupported on dimensionful quantities
 
 `jnp.frexp` and `jnp.ldexp` work on dimensionless quantities but raise on dimensionful ones, with an error about a bitwise `and` you never wrote:
