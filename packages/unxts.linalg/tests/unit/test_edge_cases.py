@@ -190,3 +190,38 @@ class TestTracedScalarGather:
         v = QMat(jnp.array([1.0, 2.0, 3.0]), unit=("m", "s", "kg"))
         with pytest.raises(ValueError, match="requires all units to be equal"):
             jax.jit(qnp.take)(v, jnp.asarray(1))
+
+
+def _cofactors(a):
+    """Return the gradient of the determinant, without dividing by it."""
+    n = len(a)
+    minor = [[np.delete(np.delete(a, i, 0), j, 1) for j in range(n)] for i in range(n)]
+    sign = (-1.0) ** np.add.outer(np.arange(n), np.arange(n))
+    return sign * np.array([[np.linalg.det(m) for m in row] for row in minor])
+
+
+@pytest.mark.parametrize(
+    ("n", "rank"), [(n, r) for n in (2, 3, 4, 5) for r in range(n - 2, n + 1)]
+)
+def test_det_gradient_holds_for_a_singular_matrix(n, rank):
+    """Jacobi's formula divides by the determinant, so it gave NaN here."""
+    rng = np.random.default_rng(10 * n + rank)
+    a = rng.normal(size=(n, rank)) @ rng.normal(size=(rank, n))
+    x, exp = jnp.asarray(a, dtype=jnp.float32), _cofactors(a)
+
+    np.testing.assert_allclose(jax.grad(det)(x), exp, atol=1e-3)
+    np.testing.assert_allclose(jax.jit(jax.grad(det))(x), exp, atol=1e-3)
+    batch = jax.vmap(jax.grad(det))(jnp.stack([x, x]))
+    np.testing.assert_allclose(batch, np.stack([exp, exp]), atol=1e-3)
+    _, tangent = jax.jvp(det, (x,), (jnp.ones_like(x),))
+    np.testing.assert_allclose(tangent, exp.sum(), atol=1e-3)
+
+
+def test_det_gradient_of_a_singular_quantity_matrix():
+    units = UnitsMatrix([["m", "s"], ["m", "s"]])
+
+    def func(x):
+        return quax.quaxify(det)(QMat(x, units)).ustrip("m s")
+
+    got = jax.grad(func)(jnp.array([[1.0, 2.0], [2.0, 4.0]]))
+    np.testing.assert_allclose(got, [[4.0, -2.0], [-2.0, 1.0]], atol=1e-6)
