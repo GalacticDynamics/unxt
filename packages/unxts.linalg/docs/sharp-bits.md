@@ -24,7 +24,7 @@ rejected
 
 ## `det` and `inv` and their unit assumptions
 
-`det` uses the product of the **main-diagonal** units, and `inv` requires a **uniform** unit that it can reciprocate — it raises `ValueError` on a heterogeneous-unit matrix, because a matrix inverse mixes entries and the per-element reciprocal would be wrong. These are exactly right for diagonal metrics and for matrices whose cofactor products share one physical dimension (the common case for coordinate metrics), but they are not general heterogeneous-unit determinants/inverses. Both require a 2-D matrix:
+`det` returns the product of the **main-diagonal** units, after converting the entries so that every product in the sum has that unit. This needs the units to have the form `row[i] * col[j]`, as those of a coordinate metric do. Other units are accepted only for a diagonal matrix, and `det` raises an error if an off-diagonal entry is not zero. `inv` requires a **uniform** unit that it can reciprocate — it raises `ValueError` on a heterogeneous-unit matrix, because a matrix inverse mixes entries and the per-element reciprocal would be wrong. Both require a 2-D matrix:
 
 ```{code-block} python
 >>> import quax
@@ -47,6 +47,23 @@ needs a 2-D matrix
 ...     print(str(e).split(";")[0])
 inv on a QuantityMatrix requires uniform units (all entries equal)
 ```
+
+## Reordering or reducing needs uniform units
+
+An entry and its unit belong together, but functions such as `jnp.sort` compare the values only. For a matrix with mixed units they therefore raise an error. They work if all units are equal, or along a batch axis:
+
+```{code-block} python
+>>> w = ul.QM(jnp.array([1.0, 2.0]), unit=("m", "km"))
+>>> try:
+...     qnp.sort(w)
+... except NotImplementedError as e:
+...     print("mixed units")
+mixed units
+>>> qnp.sort(w.uconvert("m")).unit.to_string()
+'(m, m)'
+```
+
+This covers `sort`, `max`, `min`, `argmax`, `cumsum`, `reshape`, `ravel`, `fft`, and the decompositions `cholesky`, `eigh`, `lu`, `qr` and `svd`. The transpose, `flip`, `concatenate`, `split` and `prod` take the units along, and `sum` and `mean` convert the entries to a common unit, so they accept mixed units.
 
 ## `diag` under `jax.jit` needs uniform units
 

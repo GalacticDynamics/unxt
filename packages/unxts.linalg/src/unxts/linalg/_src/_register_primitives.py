@@ -16,7 +16,8 @@ is always a `lax` output and the unit an already-normalised `UnitsMatrix` built
 from that value's own axes, so both converters and `__check_init__` are no-ops.
 """
 
-from functools import lru_cache
+import math
+import operator
 from typing import Any, cast
 
 import jax
@@ -25,34 +26,17 @@ import jax.tree_util as jtu
 import numpy as np
 import quax
 from jax import lax
+from jaxtyping import Array, ArrayLike
 
 import unxt as u
 from ._quantity_matrix import (
     QuantityMatrix,
     _convert_value,
-    _convert_value_matrix,
+    _scale_factors,
 )
 from ._units_matrix import UnitsMatrix
 from ._utils import _DMLS
 from unxt.quantity import AllowValue
-
-
-@lru_cache(maxsize=4096)
-def _factor(to_unit: Any, from_unit: Any, /) -> float:
-    """Conversion factor ``from_unit -> to_unit``.
-
-    Memoized: a contraction needs N*K*M factors but only a handful of distinct
-    unit pairs, at ~19us a call. A bare multiplicative factor is exact here --
-    affine units (degC, degF) would need the additive offset, but astropy
-    rejects affine product conversions outright, guarded by
-    ``TestAffineProductUnitsRejected``.
-    """
-    return u.uconvert_value(to_unit, from_unit, 1.0)
-
-
-#: Broadcast per-element conversion factors ``from_units -> to_units``.
-_scale_factors = np.vectorize(_factor)
-
 
 # ── add / sub ────────────────────────────────────────────────────────────
 
@@ -248,6 +232,24 @@ def _check_contract(lhs_dim: int, rhs_dim: int, /) -> None:
         raise ValueError(msg)
 
 
+def _contract(
+    scale_axes: str, subscripts: str, scales: np.ndarray, lhs: Array, rhs: Array, /
+) -> Array:
+    """Contract ``lhs`` and ``rhs``, each term multiplied by its unit factor.
+
+    When every factor is 1 this is a plain product, which is ~3x faster.
+
+    The cast to ``result_type(values, 1.0)`` keeps the result *at least* floating
+    (so integers convert correctly) without widening float32 to float64 under
+    ``jax_enable_x64``.
+    """
+    dtype = jnp.result_type(lhs, rhs, 1.0)
+    if np.all(scales == 1):
+        return jnp.einsum(subscripts, lhs.astype(dtype), rhs.astype(dtype))
+    scaled = f"{scale_axes},{subscripts}"
+    return jnp.einsum(scaled, jnp.asarray(scales, dtype=dtype), lhs, rhs)
+
+
 def _dot_general_1d_1d(
     lhs: QuantityMatrix,
     rhs: QuantityMatrix,
@@ -270,18 +272,8 @@ def _dot_general_1d_1d(
     # Reference unit: lhs.unit[0] * rhs.unit[0]
     ref_unit = lhs.unit[0] * rhs.unit[0]
 
-    # Compute scale factors. ``uconvert_value`` returns Python floats, so a bare
-    # ``jnp.array`` is float64 and would silently upcast a float32 contraction
-    # under jax_enable_x64=True. Cast to ``result_type(values, 1.0)``: the weak
-    # float keeps the scale *at least* floating (so integer operands still get a
-    # correct fractional conversion) without widening float32 → float64.
-    scales = jnp.asarray(
-        _scale_factors(ref_unit, np.multiply(lhs.unit._units, rhs.unit._units)),
-        dtype=jnp.result_type(lhs.value, rhs.value, 1.0),
-    )
-
-    # Compute dot product with rescaling
-    result_value = jnp.sum(scales * lhs.value * rhs.value, axis=-1)
+    scales = _scale_factors(ref_unit, np.multiply(lhs.unit._units, rhs.unit._units))
+    result_value = _contract("i", "...i,...i->...", scales, lhs.value, rhs.value)
 
     return u.Q(result_value, ref_unit)
 
@@ -340,17 +332,14 @@ def _dot_general_2d_1d(
 
     # 2) Precompute scale factors: scale[i, j] converts
     #    lhs.unit[i][j]*rhs.unit[j] → ref[i]
-    scale_2d = jnp.asarray(
-        _scale_factors(
-            out_unit._units[:, None],  # (N, 1) — broadcast over K
-            np.multiply(lhs.unit._units, rhs.unit._units[None, :]),  # (N, K)
-        ),
-        dtype=jnp.result_type(lhs.value, rhs.value, 1.0),
+    scale_2d = _scale_factors(
+        out_unit._units[:, None],  # (N, 1) — broadcast over K
+        np.multiply(lhs.unit._units, rhs.unit._units[None, :]),  # (N, K)
     )
 
     # 3) Vectorised contraction:
     #    w[..., i] = Σ_j  scale[i, j] * A[..., i, j] * v[..., j]
-    accum = jnp.einsum("ij,...ij,...j->...i", scale_2d, lhs.value, rhs.value)
+    accum = _contract("ij", "...ij,...j->...i", scale_2d, lhs.value, rhs.value)
 
     return QuantityMatrix._mk(value=accum, unit=out_unit)
 
@@ -401,17 +390,14 @@ def _dot_general_1d_2d(
 
     # 2) Precompute scale factors: scale[j, k] converts
     #    lhs.unit[j]*rhs.unit[j][k] → ref[k]
-    scale_2d = jnp.asarray(
-        _scale_factors(
-            out_unit._units[None, :],  # (1, M) — broadcast over K
-            np.multiply(lhs.unit._units[:, None], rhs.unit._units),  # (K, M)
-        ),
-        dtype=jnp.result_type(lhs.value, rhs.value, 1.0),
+    scale_2d = _scale_factors(
+        out_unit._units[None, :],  # (1, M) — broadcast over K
+        np.multiply(lhs.unit._units[:, None], rhs.unit._units),  # (K, M)
     )
 
     # 3) Vectorised contraction:
     #    w[..., k] = Σ_j  scale[j, k] * v[..., j] * A[..., j, k]
-    accum = jnp.einsum("jk,...j,...jk->...k", scale_2d, lhs.value, rhs.value)
+    accum = _contract("jk", "...j,...jk->...k", scale_2d, lhs.value, rhs.value)
 
     return QuantityMatrix._mk(value=accum, unit=out_unit)
 
@@ -463,17 +449,14 @@ def _dot_general_2d_2d(
     # 2) Precompute all scale factors as a (N, K, M) constant array.
     #    scale[i, j, k] converts lhs.unit[i][j]*rhs.unit[j][k] → out_unit[i][k].
     #    See ``_factor`` for why a multiplicative factor is exact here.
-    scale_3d = jnp.asarray(
-        _scale_factors(
-            out_unit[:, None, :],  # (N, 1, M)
-            np.multiply(lhs.unit._units[:, :, None], rhs.unit._units[None, :, :]),
-        ),  # ꜛ (N, K, M)
-        dtype=jnp.result_type(lhs.value, rhs.value, 1.0),
-    )
+    scale_3d = _scale_factors(
+        out_unit[:, None, :],  # (N, 1, M)
+        np.multiply(lhs.unit._units[:, :, None], rhs.unit._units[None, :, :]),
+    )  # ꜛ (N, K, M)
 
     # 3) Vectorised contraction:
     #    C[..., i, k] = Σ_j  scale[i, j, k] * A[..., i, j] * B[..., j, k]
-    accum = jnp.einsum("ijk,...ij,...jk->...ik", scale_3d, lhs.value, rhs.value)
+    accum = _contract("ijk", "...ij,...jk->...ik", scale_3d, lhs.value, rhs.value)
 
     # `out_unit` is a bare object array (kept so for the broadcast above).
     return QuantityMatrix._mk(value=accum, unit=UnitsMatrix._wrap(out_unit))
@@ -1089,23 +1072,362 @@ def reduce_sum_p_qm(
         # Row reduction → unit = first row's units. Convert every row to that
         # reference row before summing so compatible-but-different units add up.
         out_unit = UnitsMatrix(units[0])
-        target = tuple(tuple(units[0]) for _ in range(units.shape[0]))
-        value = _convert_value_matrix(operand.value, units, target)
+        target = np.broadcast_to(units[:1], units.shape)
+        value = _convert_value(operand.value, operand.unit, UnitsMatrix(target))
     elif operand.unit.ndim == 2 and logical_axes == {1}:
         # Column reduction → unit = first column's units; convert each column.
         out_unit = UnitsMatrix(units[:, 0])
-        target = tuple(
-            tuple(units[i, 0] for _ in range(units.shape[1]))
-            for i in range(units.shape[0])
-        )
-        value = _convert_value_matrix(operand.value, units, target)
+        target = np.broadcast_to(units[:, :1], units.shape)
+        value = _convert_value(operand.value, operand.unit, UnitsMatrix(target))
     else:
-        msg = (
-            f"reduce_sum_p_qm: unsupported reduction over logical axes "
-            f"{sorted(logical_axes)} of a {operand.unit.ndim}-D QuantityMatrix "
-            f"(axes={axes}, n_batch={n_batch})."
-        )
-        raise NotImplementedError(msg)
+        # Every logical axis → a `Quantity` in the unit of the first entry.
+        ref = units.flat[0]
+        target = UnitsMatrix.full(units.shape, ref)
+        value = _convert_value(operand.value, operand.unit, target)
+        return u.Q(lax.reduce_sum_p.bind(value, axes=axes, **kwargs), ref)
 
     result_value = lax.reduce_sum_p.bind(value, axes=axes, **kwargs)
     return QuantityMatrix._mk(value=result_value, unit=out_unit)
+
+
+# ── rules that move, drop or mix entries ─────────────────────────────────
+#
+# `QuantityMatrix` inherits the rules for `AbstractQuantity`, which has one unit.
+# Those keep ``x.unit`` as it is, so an entry that moves would get the unit of
+# its new neighbour. The rules below take their place. Each one works if it
+# leaves the logical axes alone (it acts on batch axes), or if all the units are
+# equal, and refuses otherwise.
+
+
+def _n_batch(x: QuantityMatrix, /) -> int:
+    return x.value.ndim - x.unit.ndim
+
+
+def _rewrap(name: str, x: QuantityMatrix, value: Array, /, *, in_place: bool) -> Any:
+    """Give ``value``, computed from ``x``, its units.
+
+    ``in_place`` says that the logical axes of ``x`` are still the last axes of
+    ``value``, entry for entry.
+    """
+    if in_place:
+        return QuantityMatrix._mk(value=value, unit=x.unit)
+    unit = _uniform_unit(name, x)
+    # Without batch axes every axis is logical, also after a reshape to 2-D.
+    logical = 2 if _n_batch(x) == 0 else x.unit.ndim
+    ndim = min(value.ndim, logical)
+    if ndim == 0:
+        return u.Q(value, unit)
+    shape = value.shape[value.ndim - ndim :]
+    return QuantityMatrix._mk(value=value, unit=UnitsMatrix.full(shape, unit))
+
+
+def _uniform_unit(name: str, x: QuantityMatrix, /) -> u.AbstractUnit:
+    """Return the one unit of ``x``, or refuse if it has several."""
+    if x.unit._units.size == 0 or not x.unit.is_uniform:
+        msg = (
+            f"{name} would separate the entries of a QuantityMatrix from their "
+            f"units {x.unit.to_string()}. Convert it to one unit first."
+        )
+        raise NotImplementedError(msg)
+    return x.unit._units.flat[0]
+
+
+def _register_unary(primitive: Any, in_place: Any, /) -> None:
+    """Register a rule for a primitive with one operand and one result.
+
+    ``in_place(x, params)`` says whether the logical axes stay as they are.
+    """
+
+    @quax.register(primitive)
+    def rule(x: QuantityMatrix, /, **params: Any) -> Any:
+        ok = in_place(x, params)
+        if not ok:
+            _uniform_unit(primitive.name, x)
+        value = primitive.bind(x.value, **params)
+        return _rewrap(primitive.name, x, value, in_place=ok)
+
+
+def _is_batch(x: QuantityMatrix, axes: Any, /) -> bool:
+    return all(operator.index(a) % x.value.ndim < _n_batch(x) for a in axes)
+
+
+def _keeps_shape(x: QuantityMatrix, shape: Any, /) -> bool:
+    return tuple(shape[len(shape) - x.unit.ndim :]) == x.unit.shape
+
+
+def _broadcast_in_place(x: QuantityMatrix, params: dict[str, Any], /) -> bool:
+    n, ndim = x.unit.ndim, len(params["shape"])
+    dims = tuple(params["broadcast_dimensions"])[x.value.ndim - n :]
+    return dims == tuple(range(ndim - n, ndim)) and _keeps_shape(x, params["shape"])
+
+
+for _primitive in (lax.cummax_p, lax.cummin_p, lax.cumsum_p):
+    _register_unary(_primitive, lambda x, kw: _is_batch(x, (kw["axis"],)))
+for _primitive in (lax.reduce_max_p, lax.reduce_min_p):
+    _register_unary(_primitive, lambda x, kw: _is_batch(x, kw["axes"]))
+_register_unary(lax.squeeze_p, lambda x, kw: _is_batch(x, kw["dimensions"]))
+_register_unary(lax.reshape_p, lambda x, kw: _keeps_shape(x, kw["new_sizes"]))
+_register_unary(lax.broadcast_in_dim_p, _broadcast_in_place)
+_register_unary(
+    lax.fft_p,
+    lambda x, kw: _is_batch(x, range(-len(kw["fft_lengths"]), 0)),
+)
+
+
+@quax.register(lax.argmax_p)
+def argmax_qm(x: QuantityMatrix, /, *, axes: Any, **kw: Any) -> Array:
+    """Index of the largest entry, among entries that share a unit."""
+    if not _is_batch(x, axes):
+        _uniform_unit("argmax", x)
+    return lax.argmax_p.bind(x.value, axes=axes, **kw)
+
+
+@quax.register(lax.argmin_p)
+def argmin_qm(x: QuantityMatrix, /, *, axes: Any, **kw: Any) -> Array:
+    """Index of the smallest entry, among entries that share a unit."""
+    if not _is_batch(x, axes):
+        _uniform_unit("argmin", x)
+    return lax.argmin_p.bind(x.value, axes=axes, **kw)
+
+
+@quax.register(lax.reduce_prod_p)
+def reduce_prod_qm(x: QuantityMatrix, /, *, axes: Any, **kw: Any) -> Any:
+    """Multiply entries, and their units with them.
+
+    >>> import jax.numpy as jnp
+    >>> import quaxed.numpy as qnp
+    >>> from unxts.linalg import QuantityMatrix
+
+    >>> qnp.prod(QuantityMatrix(jnp.array([2.0, 3.0]), unit=("m", "s")))
+    Quantity(Array(6., dtype=float32), unit='m s')
+
+    """
+    n = _n_batch(x)
+    axes = tuple(operator.index(a) % x.value.ndim for a in axes)
+    repeats = math.prod(x.value.shape[a] for a in axes if a < n)
+    units = np.multiply.reduce(x.unit._units, axis=tuple(a - n for a in axes if a >= n))
+    value = lax.reduce_prod_p.bind(x.value, axes=axes, **kw)
+    if not isinstance(units, np.ndarray):
+        return u.Q(value, units**repeats)
+    return QuantityMatrix._mk(value=value, unit=UnitsMatrix(units) ** repeats)
+
+
+@quax.register(lax.rev_p)
+def rev_qm(x: QuantityMatrix, /, *, dimensions: Any) -> QuantityMatrix:
+    """Reverse the entries, and their units with them.
+
+    >>> import jax.numpy as jnp
+    >>> import quaxed.numpy as qnp
+    >>> from unxts.linalg import QuantityMatrix
+
+    >>> qnp.flip(QuantityMatrix(jnp.array([1.0, 2.0]), unit=("m", "km")))
+    QuantityMatrix(Array([2., 1.], dtype=float32), unit='(km, m)')
+
+    """
+    logical = tuple(d - _n_batch(x) for d in dimensions if d >= _n_batch(x))
+    return QuantityMatrix._mk(
+        value=lax.rev(x.value, dimensions),
+        unit=UnitsMatrix(np.flip(x.unit._units, logical)),
+    )
+
+
+@quax.register(lax.slice_p)
+def slice_qm(
+    x: QuantityMatrix, /, *, start_indices: Any, limit_indices: Any, strides: Any
+) -> QuantityMatrix:
+    """Slice the entries, and their units with them."""
+    steps = strides or (1,) * len(start_indices)
+    slices = tuple(map(slice, start_indices, limit_indices, steps))
+    units = x.unit._units[slices[_n_batch(x) :]]
+    value = lax.slice(x.value, start_indices, limit_indices, strides)
+    return QuantityMatrix._mk(value=value, unit=UnitsMatrix(units))
+
+
+@quax.register(lax.dynamic_slice_p)
+def dynamic_slice_qm(
+    x: QuantityMatrix,
+    /,
+    *indices: u.AbstractQuantity | ArrayLike,
+    slice_sizes: Any,
+    **kw: Any,
+) -> QuantityMatrix:
+    """Slice the batch axes, or any axis if the units are all equal."""
+    in_place = _keeps_shape(x, slice_sizes)
+    if not in_place:
+        _uniform_unit("dynamic_slice", x)
+    idx = [u.ustrip(AllowValue, "", i) for i in indices]
+    value = lax.dynamic_slice_p.bind(x.value, *idx, slice_sizes=slice_sizes, **kw)
+    return _rewrap("dynamic_slice", x, value, in_place=in_place)
+
+
+@quax.register(lax.split_p)
+def split_qm(x: QuantityMatrix, /, *, sizes: Any, axis: int) -> list[QuantityMatrix]:
+    """Split the value, and the units with it.
+
+    >>> import jax.numpy as jnp
+    >>> import quaxed.numpy as qnp
+    >>> from unxts.linalg import QuantityMatrix
+
+    >>> v = QuantityMatrix(jnp.array([1.0, 2.0]), unit=("m", "s"))
+    >>> [part.unit.to_string() for part in qnp.split(v, 2)]
+    ['(m,)', '(s,)']
+
+    """
+    values = lax.split_p.bind(x.value, sizes=sizes, axis=axis)
+    logical = axis - _n_batch(x)
+    if logical < 0:
+        units = [x.unit] * len(values)
+    else:
+        cuts = np.cumsum(sizes)[:-1]
+        units = [UnitsMatrix(a) for a in np.split(x.unit._units, cuts, axis=logical)]
+    return [
+        QuantityMatrix._mk(value=v, unit=un)
+        for v, un in zip(values, units, strict=True)
+    ]
+
+
+@quax.register(lax.concatenate_p)
+def concatenate_qm(
+    x: QuantityMatrix, /, *rest: QuantityMatrix, dimension: int
+) -> QuantityMatrix:
+    """Join along a batch axis (in the units of the first) or a logical one.
+
+    >>> import jax.numpy as jnp
+    >>> import quaxed.numpy as qnp
+    >>> from unxts.linalg import QuantityMatrix
+
+    >>> v = QuantityMatrix(jnp.array([1.0, 2.0]), unit=("m", "s"))
+    >>> w = QuantityMatrix(jnp.array([3.0]), unit=("kg",))
+    >>> qnp.concatenate([v, w])
+    QuantityMatrix(Array([1., 2., 3.], dtype=float32), unit='(m, s, kg)')
+
+    """
+    xs = (x, *rest)
+    logical = dimension - _n_batch(x)
+    if any(q.unit.ndim != x.unit.ndim for q in xs):
+        msg = "Cannot concatenate QuantityMatrix vectors with matrices."
+        raise ValueError(msg)
+    if logical >= 0:
+        unit = UnitsMatrix(np.concatenate([q.unit._units for q in xs], axis=logical))
+        values = [q.value for q in xs]
+    else:
+        unit = x.unit
+        values = [_convert_value(q.value, q.unit, unit) for q in xs]
+    return QuantityMatrix._mk(value=jnp.concatenate(values, axis=dimension), unit=unit)
+
+
+# `stack_p` is new in JAX 0.10.1. Before that, `jnp.stack` used `concatenate_p`.
+if jax.version.__version_info__ >= (0, 10, 1):  # pragma: no branch
+
+    @quax.register(lax.stack_p)
+    def stack_qm(
+        x: QuantityMatrix, /, *rest: QuantityMatrix, axis: int
+    ) -> QuantityMatrix:
+        """Stack along a new batch axis, in the units of the first operand.
+
+        >>> import jax.numpy as jnp
+        >>> import quaxed.numpy as qnp
+        >>> from unxts.linalg import QuantityMatrix
+
+        >>> v = QuantityMatrix(jnp.array([1.0, 2.0]), unit=("m", "s"))
+        >>> w = QuantityMatrix(jnp.array([3.0, 4.0]), unit=("km", "s"))
+        >>> qnp.stack([v, w])
+        QuantityMatrix(
+            Array([[1.e+00, 2.e+00],
+                   [3.e+03, 4.e+00]], dtype=float32), unit='(m, s)'
+        )
+
+        """
+        if axis > _n_batch(x):
+            msg = "A QuantityMatrix can only be stacked along a new batch axis."
+            raise NotImplementedError(msg)
+        values = [_convert_value(q.value, q.unit, x.unit) for q in (x, *rest)]
+        return QuantityMatrix._mk(value=jnp.stack(values, axis=axis), unit=x.unit)
+
+
+@quax.register(lax.pad_p)
+def pad_qm_qty(
+    x: QuantityMatrix, padding_value: u.AbstractQuantity, /, *, padding_config: Any
+) -> QuantityMatrix:
+    """Pad with a quantity, if the units are all equal."""
+    unit = _uniform_unit("pad", x)
+    out = quax.quaxify(lax.pad)(u.Q(x.value, unit), padding_value, padding_config)
+    return _rewrap("pad", x, out.value, in_place=False)
+
+
+@quax.register(lax.pad_p)
+def pad_qm_arr(
+    x: QuantityMatrix, padding_value: ArrayLike, /, *, padding_config: Any
+) -> QuantityMatrix:
+    """Pad with zeros, along batch axes or if the units are all equal."""
+    in_place = not any(any(c) for c in padding_config[_n_batch(x) :])
+    # Raw padding must be zero, which fits any unit. `Quantity` checks that.
+    unit = _DMLS if in_place else _uniform_unit("pad", x)
+    out = quax.quaxify(lax.pad)(u.Q(x.value, unit), padding_value, padding_config)
+    return _rewrap("pad", x, out.value, in_place=in_place)
+
+
+@quax.register(lax.sort_p)
+def sort_qm(
+    x: QuantityMatrix,
+    /,
+    *rest: u.AbstractQuantity | ArrayLike,
+    dimension: int,
+    **kw: Any,
+) -> tuple[Any, ...]:
+    """Sort along batch axes, or along any axis if the units are all equal."""
+    operands = (x, *rest)
+    in_place = [
+        not isinstance(q, QuantityMatrix) or _is_batch(q, (dimension,))
+        for q in operands
+    ]
+    for q, ok in zip(operands, in_place, strict=True):
+        if not ok:
+            _uniform_unit("sort", q)
+    raw = [u.ustrip(q) if isinstance(q, u.AbstractQuantity) else q for q in operands]
+    outs = lax.sort_p.bind(*raw, dimension=dimension, **kw)
+    return tuple(
+        # Sorting keeps the shape, so equal units need no change either.
+        type(q)(out, q.unit) if isinstance(q, u.AbstractQuantity) else out
+        for q, out in zip(operands, outs, strict=True)
+    )
+
+
+@quax.register(lax.top_k_p)
+def top_k_qm(x: QuantityMatrix, /, **kw: Any) -> list[Any]:
+    """Largest entries along the last axis, if the units are all equal."""
+    _uniform_unit("top_k", x)
+    values, indices = lax.top_k_p.bind(x.value, **kw)
+    return [_rewrap("top_k", x, values, in_place=False), indices]
+
+
+# Decompositions mix the entries. With one unit they are those of a `Quantity`.
+def _register_decomposition(primitive: Any, /) -> None:
+    @quax.register(primitive)
+    def rule(x: QuantityMatrix, /, **params: Any) -> Any:
+        q = u.Q(x.value, _uniform_unit(primitive.name, x))
+        return quax.quaxify(primitive.bind)(q, **params)
+
+
+for _primitive in (
+    lax.linalg.eigh_p,
+    lax.linalg.lu_p,
+    lax.linalg.svd_p,
+):
+    _register_decomposition(_primitive)
+
+
+@quax.register(lax.linalg.cholesky_p)
+def cholesky_qm(x: QuantityMatrix, /, **params: Any) -> QuantityMatrix:
+    """Cholesky factor, if the units are all equal."""
+    _uniform_unit("cholesky", x)
+    value = lax.linalg.cholesky_p.bind(x.value, **params)
+    return QuantityMatrix._mk(value=value, unit=x.unit.sqrt())
+
+
+@quax.register(lax.linalg.qr_p)
+def qr_qm(x: QuantityMatrix, /, **params: Any) -> list[Any]:
+    """QR decomposition, if the units are all equal. ``Q`` is dimensionless."""
+    _uniform_unit("qr", x)
+    q, r = lax.linalg.qr_p.bind(x.value, **params)
+    return [u.Q(q, ""), _rewrap("qr", x, r, in_place=False)]
