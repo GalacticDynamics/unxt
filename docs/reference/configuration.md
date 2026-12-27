@@ -118,10 +118,10 @@ Q(1., unit='m')
 
 `unxt` reads the nearest `pyproject.toml` once, at import, searching upward from `Path.cwd()`. Only the keys present in the file are applied; every other setting keeps its default.
 
-| Section                           | Applies to               |
-| --------------------------------- | ------------------------ |
-| `[tool.unxts.unxt.quantity.repr]` | `u.config.quantity_repr` |
-| `[tool.unxts.unxt.quantity.str]`  | `u.config.quantity_str`  |
+| Section                            | Applies to                |
+| ---------------------------------- | ------------------------- |
+| `[tool.unxts.unxt.quantity.repr]`  | `u.config.quantity_repr`  |
+| `[tool.unxts.unxt.quantity.str]`   | `u.config.quantity_str`   |
 | `[tool.unxts.unxt.runtime_checks]` | `u.config.runtime_checks` |
 
 ```toml
