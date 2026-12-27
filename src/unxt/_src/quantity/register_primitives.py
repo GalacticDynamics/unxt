@@ -75,13 +75,13 @@ def _require_one_unit(op_name: str, /, *operands: ABCQ) -> None:
         raise NotImplementedError(msg)
 
 
-def _has_reference(unit: Any, /) -> bool:
-    """Whether ``unit`` is logarithmic with a reference level, like ``mag(AB)``.
+def _has_reference(x: Any, /) -> bool:
+    """Whether unit ``x`` is logarithmic with a reference level, like ``mag(AB)``.
 
     Plain ``mag`` and ``dex`` have none: they measure a ratio.
     """
-    return isinstance(unit, FunctionUnitBase) and not is_unit_convertible(
-        unit.physical_unit, one
+    return isinstance(x, FunctionUnitBase) and not is_unit_convertible(
+        x.physical_unit, one
     )
 
 
