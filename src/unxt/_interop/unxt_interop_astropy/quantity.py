@@ -5,6 +5,7 @@ __all__: tuple[str, ...] = ()
 from typing import Any, NoReturn
 
 import plum
+import unxts.api as uapi
 from astropy.coordinates import Angle as AstropyAngle, Distance as AstropyDistance
 from astropy.units import Quantity as AstropyQuantity
 from jaxtyping import ArrayLike
@@ -12,7 +13,6 @@ from jaxtyping import ArrayLike
 import dataclassish as dc
 import quaxed.numpy as jnp
 
-import unxt_api as uapi
 from .custom_types import APYUnits
 from unxt.quantity import (
     AbstractQuantity,

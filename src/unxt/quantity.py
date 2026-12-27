@@ -149,6 +149,8 @@ __all__ = (
 from .setup_package import install_import_hook
 
 with install_import_hook("unxt.quantity"):
+    from unxts.api import is_unit_convertible, uconvert, uconvert_value, ustrip, wrap_to
+
     from ._src.quantity import (
         AbstractAngle,
         AbstractQuantity,
@@ -164,7 +166,6 @@ with install_import_hook("unxt.quantity"):
         is_any_quantity,
         register_ufunc,
     )
-    from unxt_api import is_unit_convertible, uconvert, uconvert_value, ustrip, wrap_to
 
 # Clean up namespace
 del install_import_hook

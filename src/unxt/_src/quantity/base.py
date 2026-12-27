@@ -31,6 +31,7 @@ import equinox as eqx
 import jax.core
 import numpy as np
 import quax_blocks
+import unxts.api as uapi
 import wadler_lindig as wl
 import wadler_lindig_parts as wlp
 from jax._src.numpy.array_methods import _IndexUpdateHelper, _IndexUpdateRef
@@ -41,7 +42,6 @@ from quax import ArrayValue
 import quaxed.numpy as jnp
 from dataclassish import field_items
 
-import unxt_api as uapi
 from .mixins import AstropyQuantityCompatMixin, IPythonReprMixin, NumPyCompatMixin
 from .value import StaticValue, custom_pdoc_no_kind, custom_pdoc_noarray
 from unxt._src import fmt  # noqa: F401  # registers ``abbrev`` and the aliases
@@ -1517,6 +1517,10 @@ class _QuantityIndexUpdateRef(_IndexUpdateRef):
             uapi.ustrip(self.array.unit, values), **kw
         )
         return revalue(self.array, value)
+
+    # Not `@override`: older JAX versions have no `_IndexUpdateRef.subtract`.
+    def subtract(self, values: AbstractQuantity, **kw: Any) -> AbstractQuantity:
+        return self.add(-values, **kw)
 
     @override
     def multiply(self, values: ArrayLike, **kw: Any) -> AbstractQuantity:  # type: ignore[override]

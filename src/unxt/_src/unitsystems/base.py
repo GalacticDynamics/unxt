@@ -2,6 +2,7 @@
 
 __all__ = ("UNITSYSTEMS_REGISTRY", "AbstractUnitSystem")
 
+import functools as ft
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, fields
 from types import MappingProxyType
@@ -109,6 +110,38 @@ def _exact_unit_strs(usys: "AbstractUnitSystem", /) -> list[str] | None:
         if unit(short) != base:
             return None
         out.append(short)
+    return out
+
+
+@ft.lru_cache(maxsize=1024)
+def _compose(
+    base_units: tuple[AbstractUnit, ...], key: AbstractDimension, /
+) -> AbstractUnit:
+    """Compose the unit of a derived dimension from the base units.
+
+    Cached, because it searches astropy's whole table of dimensions.
+    """
+    out: AbstractUnit
+    for k, v in _physical_unit_mapping.items():
+        if v == key:
+            # Not via a string: ``m**1.5`` (ESU charge) does not parse.
+            out = CompositeUnit(1, [unit(x) for x, _ in k], [y for _, y in k])
+            break
+    else:  # e.g. the dimension of a label like ``cm3 g``
+        msg = f"Physical type {key!r} doesn't exist in unit registry."
+        raise KeyError(msg)
+
+    out = out.decompose(base_units)
+    out._scale = 1.0  # noqa: SLF001
+    # A system built on a scaled unit -- every flag-solved one, e.g.
+    # ``unitsystem(DynamicalSimUSysFlag, "kpc", "solMass")`` -- has
+    # `CompositeUnit` base units, and `decompose` nests those inside
+    # ``out.bases``. astropy's formatters call `_get_format_name` on each
+    # base, which only `NamedUnit` has, so such a unit can be neither
+    # printed nor converted to. Reducing to irreducible bases keeps the same
+    # physical unit and makes it usable.
+    if any(not isinstance(b, NamedUnit) for b in out.bases):
+        out = out.decompose()
     return out
 
 
@@ -352,7 +385,7 @@ class AbstractUnitSystem:
                 why = f"its dimension {dim!r} already has a unit in this system"
             else:
                 try:
-                    composed = self._compose(dim)
+                    composed = _compose(tuple(self.base_units), dim)
                 except KeyError:
                     why = "it has no named dimension"
                 except UnitsError:
@@ -421,32 +454,7 @@ class AbstractUnitSystem:
         for d in self.derived:
             if dimension_of(d) == key:
                 return d
-        return self._compose(key)
-
-    def _compose(self, key: AbstractDimension, /) -> AbstractUnit:
-        """Compose the unit of a derived dimension from the base units."""
-        out: AbstractUnit
-        for k, v in _physical_unit_mapping.items():
-            if v == key:
-                # Not via a string: ``m**1.5`` (ESU charge) does not parse.
-                out = CompositeUnit(1, [unit(x) for x, _ in k], [y for _, y in k])
-                break
-        else:  # e.g. the dimension of a label like ``cm3 g``
-            msg = f"Physical type {key!r} doesn't exist in unit registry."
-            raise KeyError(msg)
-
-        out = out.decompose(self.base_units)
-        out._scale = 1.0  # noqa: SLF001
-        # A system built on a scaled unit -- every flag-solved one, e.g.
-        # ``unitsystem(DynamicalSimUSysFlag, "kpc", "solMass")`` -- has
-        # `CompositeUnit` base units, and `decompose` nests those inside
-        # ``out.bases``. astropy's formatters call `_get_format_name` on each
-        # base, which only `NamedUnit` has, so such a unit can be neither
-        # printed nor converted to. Reducing to irreducible bases keeps the same
-        # physical unit and makes it usable.
-        if any(not isinstance(b, NamedUnit) for b in out.bases):
-            out = out.decompose()
-        return out
+        return _compose(tuple(self.base_units), key)
 
     def __len__(self) -> int:
         """Return the number of base units in the system.

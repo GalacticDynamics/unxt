@@ -523,7 +523,12 @@ class UnitsMatrix:
         if isinstance(other, UnitsMatrix):
             if self._units.shape != other._units.shape:
                 return False
-            return bool(np.all(self._units == other._units))
+            # Labels, not `==`: astropy calls ``J`` and ``m2 kg / s2`` equal but
+            # hashes them apart, and equal objects must have equal hashes.
+            return all(
+                a is b or str(a) == str(b)
+                for a, b in zip(self._units.flat, other._units.flat, strict=True)
+            )
         if isinstance(other, (tuple, list)):
             try:
                 return self == UnitsMatrix(other)

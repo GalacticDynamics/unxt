@@ -3,11 +3,15 @@
 
 """QuantityMatrix class and unit-conversion helpers."""
 
+from collections.abc import Callable
+from functools import lru_cache, wraps
 from typing import Any, ClassVar, NoReturn
 
+import astropy.units as apyu
 import equinox as eqx
 import jax.core
 import jax.numpy as jnp
+import numpy as np
 import plum
 import quax
 from jaxtyping import Array, Shaped
@@ -16,6 +20,22 @@ import unxt as u
 from ._units_matrix import UnitsMatrix
 from ._utils import _DMLS, CDict
 from unxt.quantity import AllowValue
+
+
+def _via_rules(func: Callable[..., Any], /) -> Callable[..., Any]:
+    """Make a method that calls the quaxified ``func`` on the matrix."""
+    quaxed = quax.quaxify(func)
+
+    @wraps(func)
+    def method(self: "QuantityMatrix", /, *args: Any, **kwargs: Any) -> Any:
+        return quaxed(self, *args, **kwargs)
+
+    return method
+
+
+def _reshape(x: Array, /, *shape: Any, order: str = "C") -> Array:
+    """`jax.numpy.reshape`, taking the shape like the method does."""
+    return x.reshape(*shape, order=order)
 
 
 class QuantityMatrix(u.AbstractQuantity):
@@ -403,6 +423,20 @@ class QuantityMatrix(u.AbstractQuantity):
             value=jnp.swapaxes(self.value, -2, -1), unit=self.unit.T
         )
 
+    mT = T  # noqa: N815
+
+    # The inherited methods act on the value alone. These go through the
+    # primitive rules instead, which keep the units with their entries.
+    argmax = _via_rules(jnp.argmax)
+    argmin = _via_rules(jnp.argmin)
+    flatten = _via_rules(jnp.ravel)
+    max = _via_rules(jnp.max)
+    mean = _via_rules(jnp.mean)
+    min = _via_rules(jnp.min)
+    ravel = _via_rules(jnp.ravel)
+    reshape = _via_rules(_reshape)
+    squeeze = _via_rules(jnp.squeeze)
+
 
 QM = QuantityMatrix
 """Short alias for `QuantityMatrix` (cf. ``Q`` for ``Quantity``)."""
@@ -424,6 +458,23 @@ _PRODUCT_BY_RANK = {
 
 ##############################################################################
 # Unit-conversion helpers
+
+
+@lru_cache(maxsize=4096)
+def _factor(to_unit: Any, from_unit: Any, /) -> float:
+    """Conversion factor ``from_unit -> to_unit``.
+
+    Memoized: a contraction needs N*K*M factors but only a handful of distinct
+    unit pairs, at ~19us a call. A bare multiplicative factor is exact here --
+    affine units (degC, degF) would need the additive offset, but astropy
+    rejects affine product conversions outright, guarded by
+    ``TestAffineProductUnitsRejected``.
+    """
+    return u.uconvert_value(to_unit, from_unit, 1.0)
+
+
+#: Broadcast per-element conversion factors ``from_units -> to_units``.
+_scale_factors = np.vectorize(_factor, otypes=[float])
 
 
 def _convert_value_vector(
@@ -520,6 +571,22 @@ def _convert_value(
     to_units: UnitsMatrix,
 ) -> Array:
     """Convert value with heterogeneous units (works for both 1D and 2D)."""
+    if from_units == to_units:
+        return value
+    if from_units.shape != to_units.shape:
+        msg = (
+            f"Cannot convert units {from_units.to_string()} to "
+            f"{to_units.to_string()}: their shapes differ."
+        )
+        raise ValueError(msg)
+    # Ordinary units differ by a factor, so one multiplication converts them all.
+    # Logarithmic ones (mag, dB, dex) do not, and are converted one by one.
+    pairs = (*from_units._units.flat, *to_units._units.flat)
+    if all(isinstance(x, apyu.UnitBase) for x in pairs):
+        factors = _scale_factors(to_units._units, from_units._units)
+        if np.all(factors == 1):
+            return value
+        return value * jnp.asarray(factors, dtype=jnp.result_type(value, 1.0))
     from_tup = from_units.to_tuple()
     to_tup = to_units.to_tuple()
     # A `UnitsMatrix` is 1-D or 2-D by construction.

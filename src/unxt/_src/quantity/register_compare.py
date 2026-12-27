@@ -10,9 +10,9 @@ __all__ = ("equivalent",)
 from typing import Any
 
 import numpy as np
+import unxts.api as uapi
 from plum import dispatch
 
-import unxt_api as uapi
 from .base import AbstractQuantity
 from .value import StaticValue
 

@@ -196,6 +196,28 @@ Quantity(Array([ 1., 20.], dtype=float32), unit='m')
 
 — or use `unxt.experimental.where`, a strict alternative that requires both branches to be quantities.
 
+## `jnp.prod` with `where=` counts the masked elements in the unit
+
+`jnp.prod(q, where=mask)` multiplies only the selected elements, but the unit is raised to the number of _all_ elements:
+
+```{code-block} python
+>>> q = u.Q([1.0, 2.0, 3.0], "m")
+>>> mask = jnp.array([True, True, False])
+>>> jnp.prod(q, where=mask)
+Quantity(Array(2., dtype=float32), unit='m3')
+```
+
+The value `2` comes from two lengths, so the unit should be `m2`. This is the masking rule above at work: JAX replaces the masked element with a raw `1`, the `1` adopts the unit, and `unxt` cannot tell it from a real element. Under `jit` the mask may not even be known, so the right unit is not knowable either.
+
+Take the elements you want before the product, when you know which they are:
+
+```{code-block} python
+>>> jnp.prod(q[:2])
+Quantity(Array(2., dtype=float32), unit='m2')
+```
+
+A dimensionless quantity in `""` has no unit to get wrong, so `where=` is safe there.
+
 ## A quantity is a pytree, and pytrees cost something at a `jit` boundary
 
 A `Quantity` is a pytree combining a value and a unit. Crossing a `jax.jit` boundary de-structures it and re-structures it on the way out, and that costs time — which is why a jitted function is measurably slower with `Quantity` inputs than with raw `Array` inputs.

@@ -13,6 +13,7 @@ import jax.tree as jt
 import numpy as np
 import quax
 from astropy.units import (  # pylint: disable=no-name-in-module
+    CompositeUnit,
     FunctionUnitBase,
     UnitConversionError,
     dimensionless_unscaled as one,
@@ -23,6 +24,14 @@ from jax._src.lax import linalg as lax_linalg
 from jax.extend.core.primitives import add_jaxvals_p
 from jaxtyping import Array, ArrayLike, DTypeLike, Int
 from plum import convert, promote, type_unparametrized as type_np
+from unxts.api import (
+    is_unit_convertible,
+    uconvert,
+    uconvert_value,
+    unit,
+    unit_of,
+    ustrip,
+)
 
 import quaxed.lax as qlax
 
@@ -34,7 +43,6 @@ from .static_quantity import StaticQuantity
 from .value import StaticValue
 from unxt._src.units import AbstractUnit
 from unxt._src.utils import promote_dtypes, promote_dtypes_if_needed
-from unxt_api import is_unit_convertible, uconvert, unit, unit_of, ustrip
 
 # JAX can bind axis params as NumPy integers (e.g. ``(np.int64(1),)``), not only
 # ``int``; ``SupportsIndex`` admits both.
@@ -54,6 +62,28 @@ mul_qbind = quax.quaxify(lax.mul_p.bind)
 
 def _to_val_rad_or_one(q: ABCQ) -> ArrayLike:
     return ustrip(radian if is_unit_convertible(q.unit, radian) else one, q)
+
+
+def _exact(np_func: Any, jax_func: Any, /, *values: ArrayLike) -> ArrayLike:
+    """``jax_func(*values)``, or ``np_func`` where JAX would narrow a value.
+
+    A `StaticQuantity` holds NumPy values, 64-bit ones included. Without
+    ``jax_enable_x64`` JAX cuts those to 32 bits, which turns ``2**40`` into 0.
+
+    A traced value needs JAX, and a JAX float is already rounded, so an operation
+    with either of those is left to JAX.
+    """
+    is_np = [isinstance(v, (np.ndarray, np.generic)) for v in values]
+    narrows = any(
+        n and jax.dtypes.canonicalize_dtype(v.dtype) != v.dtype
+        for n, v in zip(is_np, values, strict=True)
+    )
+    if narrows and all(
+        n or (not isinstance(v, jax.core.Tracer) and np.asarray(v).dtype.kind in "iub")
+        for n, v in zip(is_np, values, strict=True)
+    ):
+        return np_func(*map(np.asarray, values))
+    return jax_func(*values)
 
 
 def _as_traceable(q: ABCQ, /) -> ABCQ:
@@ -179,6 +209,19 @@ def _error_if(x: Any, pred: ArrayLike, msg: str, /) -> Any:
     return eqx.error_if(x, pred, msg)
 
 
+def _reduce_ratio(x: ABCQ, /) -> ABCQ:
+    """Convert ``x`` to unit one if its unit is a ratio like ``km / m``.
+
+    Whole numbers of ``km / m`` are not whole numbers, so rounding in that unit is
+    wrong: ``5 km / 300 m`` is 16.7, but is stored as 0.0167. A dimensionless unit
+    with a name, such as ``%``, was chosen by someone and is kept.
+    """
+    is_ratio = isinstance(x.unit, CompositeUnit) and len(x.unit.bases) > 0
+    if is_ratio and is_unit_convertible(x.unit, one):
+        return type_np(x)(ustrip(one, x), unit=one)
+    return x
+
+
 def _as_dimensionless_like(q: ABCQ, value: ArrayLike) -> ABCQ:
     """Wrap a dimensionless-valued result as a dimensionless quantity like ``q``.
 
@@ -246,7 +289,7 @@ def abs_p(x: ABCQ, /) -> ABCQ:
     Quantity(Array(1, dtype=int32...), unit='m')
 
     """
-    return revalue(x, lax.abs(ustrip(x)))
+    return revalue(x, _exact(np.abs, lax.abs, ustrip(x)))
 
 
 # ==============================================================================
@@ -415,7 +458,7 @@ def add_p_vaq(x: ArrayLike, y: ABCQ, /) -> ABCQ:
 
     """
     y = uconvert(one, y)
-    return revalue(y, lax.add(x, ustrip(y)))
+    return revalue(y, _exact(np.add, jnp.add, x, ustrip(y)))
 
 
 @quax.register(lax.add_p)
@@ -487,7 +530,7 @@ def add_p_aqv(x: ABCQ, y: ArrayLike, /) -> ABCQ:
 
     """
     x = uconvert(one, x)
-    return revalue(x, lax.add(ustrip(x), y))
+    return revalue(x, _exact(np.add, jnp.add, ustrip(x), y))
 
 
 # ==============================================================================
@@ -1014,6 +1057,7 @@ def ceil_p(x: ABCQ, /) -> ABCQ:
     Quantity(Array(2., dtype=float32...), unit='m')
 
     """
+    x = _reduce_ratio(x)
     return revalue(x, lax.ceil(ustrip(x)))
 
 
@@ -1049,7 +1093,14 @@ def clamp_p(min: ABCQ, x: ABCQ, max: ABCQ) -> ABCQ:
     Quantity(Array([0., 1., 2.], dtype=float32), unit='m')
 
     """
-    return revalue(x, lax.clamp(ustrip(x.unit, min), ustrip(x), ustrip(x.unit, max)))
+    # Converting integers gives floats, which the primitive would refuse to mix.
+    minv, xv, maxv = promote_dtypes_if_needed(
+        (min.dtype, x.dtype, max.dtype),
+        ustrip(x.unit, min),
+        ustrip(x),
+        ustrip(x.unit, max),
+    )
+    return revalue(x, lax.clamp(minv, xv, maxv))
 
 
 # ---------------------------
@@ -1270,7 +1321,10 @@ def _combine_quantities(operands: tuple[Any, ...], combine: Any) -> ABCQ:
     """
     if all(isinstance(op, ABCQ) for op in operands):
         target = operands[0]
-        arrs = [ustrip(target.unit, op) for op in operands]
+        arrs = promote_dtypes_if_needed(
+            tuple(op.dtype for op in operands),
+            *(ustrip(target.unit, op) for op in operands),
+        )
         return revalue(target, combine(arrs))
 
     arrs = [ustrip(one, op) if isinstance(op, ABCQ) else op for op in operands]
@@ -1632,9 +1686,9 @@ def cumlogsumexp_p(operand: ABCQ, *, axis: Any, reverse: Any) -> ABCQ:
                               unit='')
 
     """
-    # TODO: double check units make sense here.
-    return revalue(
-        operand, lax.cumlogsumexp(ustrip(operand), axis=axis, reverse=reverse)
+    # `exp` and `log` need a dimensionless operand, so this does too.
+    return _as_dimensionless_like(
+        operand, lax.cumlogsumexp(ustrip(one, operand), axis=axis, reverse=reverse)
     )
 
 
@@ -2012,6 +2066,27 @@ def digamma_p(x: ABCQ, /) -> ABCQ:
 # Division
 
 
+def _integer_ratio(x: ABCQ, y: ABCQ, xp: Any, /) -> ArrayLike | None:
+    """``x / y``, truncated, for integers in different units of one dimension.
+
+    Dividing the stored integers rounds too early: ``1 km // 5 m`` would be
+    ``1 // 5 = 0``, not 200. So these are first converted to the smaller unit,
+    where the conversion factor is usually a whole number and hence exact.
+
+    Returns `None` for any other operands.
+    """
+    if not (
+        jnp.issubdtype(x.dtype, jnp.integer)
+        and jnp.issubdtype(y.dtype, jnp.integer)
+        and isinstance(x.unit, AbstractUnit)
+        and x.unit != y.unit
+        and is_unit_convertible(x.unit, y.unit)
+    ):
+        return None
+    common = y.unit if uconvert_value(y.unit, x.unit, 1.0) > 1 else x.unit
+    return xp.trunc(ustrip(common, x) / ustrip(common, y)).astype(x.dtype)
+
+
 @quax.register(lax.div_p)
 def div_p_sqsq(x: StaticQuantity, y: StaticQuantity, /) -> StaticQuantity:
     """Division of two StaticQuantities.
@@ -2040,6 +2115,8 @@ def div_p_sqsq(x: StaticQuantity, y: StaticQuantity, /) -> StaticQuantity:
     StaticQuantity(array(3.), unit='m / s')
 
     """
+    if (ratio := _integer_ratio(x, y, np)) is not None:
+        return StaticQuantity(ratio, unit=one)
     u = unit(x.unit / y.unit)
     xv, yv = ustrip(x), ustrip(y)
     xv, yv = promote_dtypes_if_needed((x.dtype, y.dtype), xv, yv)
@@ -2082,6 +2159,8 @@ def div_p_qq(x: ABCQ, y: ABCQ, /) -> ABCQ:
 
     """
     x, y = promote(x, y)
+    if (ratio := _integer_ratio(x, y, jnp)) is not None:
+        return type_np(x)(ratio, unit=one)
     u = unit(x.unit / y.unit)
     xv, yv = ustrip(x), ustrip(y)
     xv, yv = promote_dtypes_if_needed((x.dtype, y.dtype), xv, yv)
@@ -2456,7 +2535,7 @@ def eq_p_qq(x: ABCQ, y: ABCQ) -> ABCQ:
     )
     yv = ustrip(x.unit, y)
     xv, yv = promote_dtypes_if_needed((x.dtype, y.dtype), xv, yv)
-    return _as_dimensionless_like(x, lax.eq(xv, yv))  # re-dispatch
+    return _as_dimensionless_like(x, _exact(np.equal, lax.eq, xv, yv))
 
 
 @quax.register(lax.eq_p)
@@ -2492,7 +2571,7 @@ def eq_p_vq(x: ArrayLike, y: ABCQ, /) -> ABCQ:
         not is_unit_convertible(one, y.unit) and jnp.logical_not(_unit_independent(x)),
         f"Cannot compare x == Q(y, {y.unit}) (except for x=0 or +/-inf).",
     )
-    return _as_dimensionless_like(y, lax.eq(x, yv))  # re-dispatch on the value
+    return _as_dimensionless_like(y, _exact(np.equal, lax.eq, x, yv))
 
 
 @quax.register(lax.eq_p)
@@ -2551,7 +2630,7 @@ def eq_p_aqv(x: ABCQ, y: ArrayLike, /) -> ABCQ:
         not is_unit_convertible(one, x.unit) and jnp.logical_not(_unit_independent(y)),
         f"Cannot compare Q(x, {x.unit}) == y (except for y=0 or +/-inf).",
     )
-    return _as_dimensionless_like(x, lax.eq(xv, y))  # re-dispatch on the value
+    return _as_dimensionless_like(x, _exact(np.equal, lax.eq, xv, y))
 
 
 # ==============================================================================
@@ -2735,7 +2814,9 @@ def fft_p(x: ABCQ, *, fft_type: Any, fft_lengths: Any) -> ABCQ:
     )
 
     """
-    return type_np(x)(lax.fft(ustrip(x), fft_type, fft_lengths), unit=x.unit**-1)
+    # Each output is a weighted sum of the inputs, so it has their unit. It is the
+    # frequency axis (`jnp.fft.fftfreq`) that has the inverse unit of the samples.
+    return revalue(x, lax.fft(ustrip(x), fft_type, fft_lengths))
 
 
 # ==============================================================================
@@ -2757,7 +2838,13 @@ def floor_p(x: ABCQ) -> ABCQ:
     >>> jnp.floor(q)
     Quantity(Array(1., dtype=float32...), unit='')
 
+    A ratio of units is reduced first:
+
+    >>> jnp.floor(u.Q(5.0, "km") / u.Q(300.0, "m"))
+    Quantity(Array(16., dtype=float32...), unit='')
+
     """
+    x = _reduce_ratio(x)
     return revalue(x, lax.floor(ustrip(x)))
 
 
@@ -2839,7 +2926,7 @@ def ge_p_qq(x: ABCQ, y: ABCQ) -> ABCQ:
     )
     yv = ustrip(x.unit, y)
     xv, yv = promote_dtypes_if_needed((x.dtype, y.dtype), xv, yv)
-    return _as_dimensionless_like(x, lax.ge(xv, yv))  # re-dispatch
+    return _as_dimensionless_like(x, _exact(np.greater_equal, lax.ge, xv, yv))
 
 
 @quax.register(lax.ge_p)
@@ -2875,7 +2962,7 @@ def ge_p_vq(x: ArrayLike, y: ABCQ, /) -> ABCQ:
         not is_unit_convertible(one, y.unit) and jnp.logical_not(_unit_independent(x)),
         f"Cannot compare x >= Q(y, {y.unit}) (except for x=0 or +/-inf).",
     )
-    return _as_dimensionless_like(y, lax.ge(x, yv))  # re-dispatch on the value
+    return _as_dimensionless_like(y, _exact(np.greater_equal, lax.ge, x, yv))
 
 
 @quax.register(lax.ge_p)
@@ -2911,7 +2998,7 @@ def ge_p_qv(x: ABCQ, y: ArrayLike, /) -> ABCQ:
         not is_unit_convertible(one, x.unit) and jnp.logical_not(_unit_independent(y)),
         f"Cannot compare Q(x, {x.unit}) >= y (except for y=0 or +/-inf).",
     )
-    return _as_dimensionless_like(x, lax.ge(xv, y))  # re-dispatch on the value
+    return _as_dimensionless_like(x, _exact(np.greater_equal, lax.ge, xv, y))
 
 
 # ==============================================================================
@@ -2944,7 +3031,7 @@ def gt_p_qq(x: ABCQ, y: ABCQ) -> ABCQ:
     )
     yv = ustrip(x.unit, y)
     xv, yv = promote_dtypes_if_needed((x.dtype, y.dtype), xv, yv)
-    return _as_dimensionless_like(x, lax.gt(xv, yv))  # re-dispatch on the values
+    return _as_dimensionless_like(x, _exact(np.greater, lax.gt, xv, yv))
 
 
 @quax.register(lax.gt_p)
@@ -2980,7 +3067,7 @@ def gt_p_vq(x: ArrayLike, y: ABCQ) -> ABCQ:
         not is_unit_convertible(one, y.unit) and jnp.logical_not(_unit_independent(x)),
         f"Cannot compare x > Q(y, {y.unit}) (except for x=0 or +/-inf).",
     )
-    return _as_dimensionless_like(y, lax.gt(x, yv))  # re-dispatch on the value
+    return _as_dimensionless_like(y, _exact(np.greater, lax.gt, x, yv))
 
 
 @quax.register(lax.gt_p)
@@ -3016,7 +3103,7 @@ def gt_p_qv(x: ABCQ, y: ArrayLike) -> ABCQ:
         not is_unit_convertible(one, x.unit) and jnp.logical_not(_unit_independent(y)),
         f"Cannot compare Q(x, {x.unit}) > y (except for y=0 or +/-inf).",
     )
-    return _as_dimensionless_like(x, lax.gt(xv, y))  # re-dispatch on the value
+    return _as_dimensionless_like(x, _exact(np.greater, lax.gt, xv, y))
 
 
 # ==============================================================================
@@ -3205,7 +3292,7 @@ def le_p_qq(x: ABCQ, y: ABCQ, /) -> ABCQ:
     )
     yv = ustrip(x.unit, y)
     xv, yv = promote_dtypes_if_needed((x.dtype, y.dtype), xv, yv)
-    return _as_dimensionless_like(x, lax.le(xv, yv))  # re-dispatch
+    return _as_dimensionless_like(x, _exact(np.less_equal, lax.le, xv, yv))
 
 
 @quax.register(lax.le_p)
@@ -3241,7 +3328,7 @@ def le_p_vq(x: ArrayLike, y: ABCQ, /) -> ABCQ:
         not is_unit_convertible(one, y.unit) and jnp.logical_not(_unit_independent(x)),
         f"Cannot compare x <= Q(y, {y.unit}) (except for x=0 or +/-inf).",
     )
-    return _as_dimensionless_like(y, lax.le(x, yv))  # re-dispatch on the value
+    return _as_dimensionless_like(y, _exact(np.less_equal, lax.le, x, yv))
 
 
 @quax.register(lax.le_p)
@@ -3277,7 +3364,7 @@ def le_p_qv(x: ABCQ, y: ArrayLike, /) -> ABCQ:
         not is_unit_convertible(one, x.unit) and jnp.logical_not(_unit_independent(y)),
         f"Cannot compare Q(x, {x.unit}) <= y (except for y=0 or +/-inf).",
     )
-    return _as_dimensionless_like(x, lax.le(xv, y))  # re-dispatch on the value
+    return _as_dimensionless_like(x, _exact(np.less_equal, lax.le, xv, y))
 
 
 # ==============================================================================
@@ -3496,7 +3583,7 @@ def lt_p_qq(x: ABCQ, y: ABCQ, /) -> ABCQ:
     yv = ustrip(x.unit, y)  # this can change the dtype
     xv, yv = promote_dtypes_if_needed((x.dtype, y.dtype), xv, yv)
 
-    return _as_dimensionless_like(x, jnp.less(xv, yv))  # re-dispatch on the values
+    return _as_dimensionless_like(x, _exact(np.less, jnp.less, xv, yv))
 
 
 @quax.register(lax.lt_p)
@@ -3552,7 +3639,7 @@ def lt_p_vq(x: ArrayLike, y: ABCQ, /) -> ABCQ:
         not is_unit_convertible(one, y.unit) and jnp.logical_not(_unit_independent(x)),
         f"Cannot compare x < Q(y, {y.unit}) (except for x=0 or +/-inf).",
     )
-    return _as_dimensionless_like(y, jnp.less(x, yv))  # re-dispatch on the value
+    return _as_dimensionless_like(y, _exact(np.less, jnp.less, x, yv))
 
 
 @quax.register(lax.lt_p)
@@ -3612,7 +3699,7 @@ def lt_p_qv(x: ABCQ, y: ArrayLike, /) -> ABCQ:
         not is_unit_convertible(one, x.unit) and jnp.logical_not(_unit_independent(y)),
         f"Cannot compare Q(x, {x.unit}) < y (except for y=0 or +/-inf).",
     )
-    return _as_dimensionless_like(x, jnp.less(xv, y))  # re-dispatch on the value
+    return _as_dimensionless_like(x, _exact(np.less, jnp.less, xv, y))
 
 
 # ==============================================================================
@@ -3694,8 +3781,8 @@ def max_p_qq(x: ABCQ, y: ABCQ, /) -> ABCQ:
     Quantity(Array(2, dtype=int32...), unit='m')
 
     """
-    yv = ustrip(x.unit, y)
-    return revalue(x, lax.max(ustrip(x), yv))
+    xv, yv = promote_dtypes_if_needed((x.dtype, y.dtype), ustrip(x), ustrip(x.unit, y))
+    return revalue(x, lax.max(xv, yv))
 
 
 @quax.register(lax.max_p)
@@ -3799,7 +3886,8 @@ def min_p_qq(x: ABCQ, y: ABCQ, /) -> ABCQ:
     Quantity(Array([1, 1, 3], dtype=int32), unit='m')
 
     """
-    return revalue(x, lax.min(ustrip(x), ustrip(x.unit, y)))
+    xv, yv = promote_dtypes_if_needed((x.dtype, y.dtype), ustrip(x), ustrip(x.unit, y))
+    return revalue(x, _exact(np.minimum, lax.min, xv, yv))
 
 
 @quax.register(lax.min_p)
@@ -3943,7 +4031,7 @@ def mul_p_vq(x: ArrayLike, y: ABCQ, /, **kw: Any) -> ABCQ:
     Quantity(Array([4, 6], dtype=int32), unit='m')
 
     """
-    return revalue(y, mul_qbind(x, ustrip(y), **kw))
+    return revalue(y, _exact(np.multiply, partial(mul_qbind, **kw), x, ustrip(y)))
 
 
 @quax.register(lax.mul_p)
@@ -3978,7 +4066,7 @@ def mul_p_qv(x: ABCQ, y: ArrayLike, /, **kw: Any) -> ABCQ:
     Quantity(Array([4, 6], dtype=int32), unit='m')
 
     """
-    return revalue(x, mul_qbind(ustrip(x), y, **kw))
+    return revalue(x, _exact(np.multiply, partial(mul_qbind, **kw), ustrip(x), y))
 
 
 @quax.register(lax.mul_p)
@@ -4045,8 +4133,8 @@ def ne_p_qq(x: ABCQ, y: ABCQ, /) -> ABCQ:
         msg = f"Cannot compare Q(x, {x.unit}) != Q(y, {y.unit})."
         raise UnitConversionError(msg)
     return _as_dimensionless_like(
-        x, jnp.not_equal(ustrip(x), ustrip(x.unit, y))
-    )  # re-dispatch on the values
+        x, _exact(np.not_equal, jnp.not_equal, ustrip(x), ustrip(x.unit, y))
+    )
 
 
 @quax.register(lax.ne_p)
@@ -4091,7 +4179,7 @@ def ne_p_vq(x: ArrayLike, y: ABCQ, /) -> ABCQ:
         not is_unit_convertible(one, y.unit) and jnp.logical_not(_unit_independent(x)),
         f"Cannot compare x != Q(y, {y.unit}) (except for x=0 or +/-inf).",
     )
-    return _as_dimensionless_like(y, jnp.not_equal(x, yv))  # re-dispatch on the value
+    return _as_dimensionless_like(y, _exact(np.not_equal, jnp.not_equal, x, yv))
 
 
 @quax.register(lax.ne_p)
@@ -4136,7 +4224,7 @@ def ne_p_qv(x: ABCQ, y: ArrayLike, /) -> ABCQ:
         not is_unit_convertible(one, x.unit) and jnp.logical_not(_unit_independent(y)),
         f"Cannot compare Q(x, {x.unit}) != y (except for y=0 or +/-inf).",
     )
-    return _as_dimensionless_like(x, jnp.not_equal(xv, y))  # re-dispatch on the value
+    return _as_dimensionless_like(x, _exact(np.not_equal, jnp.not_equal, xv, y))
 
 
 # @quax.register(lax.ne_p)
@@ -4164,7 +4252,7 @@ def neg_p(x: ABCQ, /) -> ABCQ:
     Quantity(Array(-1, dtype=int32...), unit='m')
 
     """
-    return revalue(x, lax.neg(ustrip(x)))
+    return revalue(x, _exact(np.negative, lax.neg, ustrip(x)))
 
 
 # =============================================================================
@@ -4637,7 +4725,8 @@ def pow_p_q_bareq(x: ABCQ, y: Quantity, /) -> ABCQ:
     if y0.ndim != 0 and not x.unit.is_equivalent(one):
         msg = "Exponent must be a scalar."
         raise ValueError(msg)
-    return pow_p_qf(x, y0)
+    # An angle to a power is not an angle.
+    return pow_p_qf(convert(x, Quantity) if isinstance(x, AbstractAngle) else x, y0)
 
 
 @quax.register(lax.pow_p)
@@ -4658,7 +4747,7 @@ def pow_p_v_bareq(x: ArrayLike, y: Quantity, /) -> ABCQ:
     Quantity(Array([8.], dtype=float32), unit='')
 
     """
-    return revalue(y, lax.pow(x, ustrip("", y)))
+    return _as_dimensionless_like(y, lax.pow(x, ustrip("", y)))
 
 
 @quax.register(lax.pow_p)
@@ -4832,7 +4921,7 @@ def regularized_incomplete_beta_q(
     a = ustrip(AllowValue, one, a)
     b = ustrip(AllowValue, one, b)
     xv = ustrip(one, x)
-    return revalue(x, lax.regularized_incomplete_beta_p.bind(a, b, xv))
+    return _as_dimensionless_like(x, lax.regularized_incomplete_beta_p.bind(a, b, xv))
 
 
 # ==============================================================================
@@ -4998,6 +5087,7 @@ def round_p(x: ABCQ, /, *, rounding_method: Any) -> ABCQ:
     Quantity(Array(1.23, dtype=float32...), unit='m')
 
     """
+    x = _reduce_ratio(x)
     return revalue(x, lax.round(ustrip(x), rounding_method))
 
 
@@ -5023,6 +5113,25 @@ def rsqrt_p(x: ABCQ, /, **kw: Any) -> ABCQ:
 
     """
     return type_np(x)(lax.rsqrt_p.bind(ustrip(x), **kw), unit=x.unit ** (-1 / 2))
+
+
+# ==============================================================================
+
+
+@quax.register(lax.rsqrt_p)
+def rsqrt_p_abstractangle(x: AbstractAngle, /, **kw: Any) -> ABCQ:
+    """Reciprocal square root of an Angle.
+
+    Examples
+    --------
+    >>> import quaxed.lax as qlax
+    >>> import unxt as u
+
+    >>> qlax.rsqrt(u.Angle(0.25, "deg"))
+    Quantity(Array(2., dtype=float32...), unit='1 / deg(1/2)')
+
+    """
+    return rsqrt_p(convert(x, Quantity), **kw)
 
 
 # ==============================================================================
@@ -5126,6 +5235,7 @@ def scatter_add_p_vvq(
     the `updates`.
 
     """
+    _require_one_unit("x.at[...].add", updates)
     operand = quax.lift(operand, updates)
     return scatter_add_p_qvq(operand, scatter_indices, updates, **kw)
 
@@ -5373,7 +5483,7 @@ def sign_p(x: ABCQ, /) -> ArrayLike:
     Array(1, dtype=int32...)
 
     """
-    return lax.sign(ustrip(x))
+    return jnp.asarray(_exact(np.sign, lax.sign, ustrip(x)))
 
 
 # ==============================================================================
@@ -5590,7 +5700,23 @@ def square_p(x: ABCQ, /) -> ABCQ:
     Quantity(Array(9, dtype=int32...), unit='m2')
 
     """
-    return type_np(x)(lax.square(ustrip(x)), unit=x.unit**2)
+    return type_np(x)(_exact(np.square, lax.square, ustrip(x)), unit=x.unit**2)
+
+
+@quax.register(lax.square_p)
+def square_p_abstractangle(x: AbstractAngle, /) -> ABCQ:
+    """Square of an Angle.
+
+    Examples
+    --------
+    >>> import quaxed.numpy as jnp
+    >>> import unxt as u
+
+    >>> jnp.square(u.Angle(3, "deg"))
+    Quantity(Array(9, dtype=int32...), unit='deg2')
+
+    """
+    return square_p(convert(x, Quantity))
 
 
 # ==============================================================================
@@ -5750,7 +5876,7 @@ def sub_p_vq(x: ArrayLike, y: ABCQ, /) -> ABCQ:
 
     """
     y = uconvert(one, y)
-    return revalue(y, x - ustrip(y))
+    return revalue(y, _exact(np.subtract, jnp.subtract, x, ustrip(y)))
 
 
 @quax.register(lax.sub_p)
@@ -5779,7 +5905,7 @@ def sub_p_qv(x: ABCQ, y: ArrayLike, /) -> ABCQ:
 
     """
     x = uconvert(one, x)
-    return revalue(x, ustrip(x) - y)
+    return revalue(x, _exact(np.subtract, jnp.subtract, ustrip(x), y))
 
 
 # ==============================================================================
@@ -6041,7 +6167,7 @@ def zeta_p(x: ABCQ, q: ArrayLike, /) -> ABCQ:
     Quantity(Array(1.6449, dtype=float32...), unit='')
 
     """
-    return revalue(x, lax.zeta_p.bind(ustrip(x), q))
+    return _as_dimensionless_like(x, lax.zeta_p.bind(ustrip(one, x), q))
 
 
 # ==============================================================================
