@@ -2,7 +2,7 @@
 
 import numpy as np
 import pytest
-import unxts.interop.xarray  # noqa: F401
+import unxts.interop.xarray  # noqa: F401  # registers the .unxt accessor
 import xarray as xr
 
 import unxt as u
