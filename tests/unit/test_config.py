@@ -935,6 +935,22 @@ def test_root_override_invalid_config_value() -> None:
             pass
 
 
+def test_root_override_context_can_be_reentered() -> None:
+    """Entering an active context again does not leave the override on."""
+    original = u.config.quantity_repr.indent
+    ctx = u.config.override(quantity_repr__indent=original + 3)
+
+    with ctx:
+        with ctx:
+            assert u.config.quantity_repr.indent == original + 3
+        assert u.config.quantity_repr.indent == original + 3
+    assert u.config.quantity_repr.indent == original
+
+    with ctx:
+        assert u.config.quantity_repr.indent == original + 3
+    assert u.config.quantity_repr.indent == original
+
+
 def test_config_not_callable_for_context_override() -> None:
     """Config overrides must use the explicit override() method."""
     with pytest.raises(TypeError):

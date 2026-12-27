@@ -541,16 +541,23 @@ class _ConfigContext:
 
     config: AbstractUnxtConfig
     overrides: dict[str, dict[str, Any]]  # {config_name: {attr: value}}
-    _stack: contextlib.ExitStack = field(init=False, repr=False)
+    # One entry per active ``with``, so that a context can be entered again
+    # while it is active.
+    _stacks: list[contextlib.ExitStack] = field(
+        default_factory=list, init=False, repr=False
+    )
 
     def __enter__(self) -> AbstractUnxtConfig:
         """Enter context, applying thread-local config overrides."""
-        self._stack = contextlib.ExitStack()
-        for config_name, attrs in self.overrides.items():
-            # Get the nested config object
-            nested_config = getattr(self.config, config_name)
-            # Delegate to nested config contexts to preserve thread-local behavior.
-            self._stack.enter_context(nested_config.override(**attrs))
+        with contextlib.ExitStack() as stack:
+            for config_name, attrs in self.overrides.items():
+                # Get the nested config object
+                nested_config = getattr(self.config, config_name)
+                # Delegate to nested config contexts to preserve thread-local
+                # behavior.
+                stack.enter_context(nested_config.override(**attrs))
+            # If an override fails, the ones before it are undone here.
+            self._stacks.append(stack.pop_all())
 
         return self.config
 
@@ -561,7 +568,7 @@ class _ConfigContext:
         exc_tb: TracebackType | None,
     ) -> None:
         """Exit context, restoring previous config values."""
-        self._stack.__exit__(exc_type, exc_val, exc_tb)
+        self._stacks.pop().__exit__(exc_type, exc_val, exc_tb)
 
 
 def _find_pyproject(start: Path, /) -> Path | None:
