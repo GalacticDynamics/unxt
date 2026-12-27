@@ -1332,10 +1332,8 @@ if jax.version.__version_info__ >= (0, 10, 1):  # pragma: no branch
         >>> v = QuantityMatrix(jnp.array([1.0, 2.0]), unit=("m", "s"))
         >>> w = QuantityMatrix(jnp.array([3.0, 4.0]), unit=("km", "s"))
         >>> qnp.stack([v, w])
-        QuantityMatrix(
-            Array([[1.e+00, 2.e+00],
-                   [3.e+03, 4.e+00]], dtype=float32), unit='(m, s)'
-        )
+        QuantityMatrix(Array([[1.e+00, 2.e+00],
+                              [3.e+03, 4.e+00]], dtype=float32), unit='(m, s)')
 
         """
         if axis > _n_batch(x):
