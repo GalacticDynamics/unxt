@@ -3,6 +3,7 @@
 import operator
 
 import jax
+import jax.export
 import jax.numpy as jnp
 import numpy as np
 import pytest
@@ -298,25 +299,60 @@ SCATTER_0 = (jnp.array([[0]]),)
 DNUMS = jax.lax.ScatterDimensionNumbers((), (0,), (0,))
 
 
-@pytest.mark.parametrize("wrap", [lambda f: f, jax.jit], ids=["eager", "jit"])
+WRAPS = pytest.mark.parametrize("wrap", [lambda f: f, jax.jit], ids=["eager", "jit"])
+
+
+@WRAPS
 @pytest.mark.parametrize("update", UPDATES)
-@pytest.mark.parametrize("value", [1500, 2000])
-def test_integer_update_that_may_not_fit_raises(update, value, wrap):
-    """The units decide, not the value, so eager and jit agree."""
+def test_integer_update_that_does_not_fit_raises(update, wrap):
     x = u.Q(jnp.array([0, 2]), "km")
-    with pytest.raises(TypeError, match="cannot hold every update in 'm'"):
-        wrap(update)(x, u.Q(jnp.array(value), "m"))
+    # `jax.jit` does not know the value, so equinox raises at run time
+    error = RuntimeError if wrap is jax.jit else ValueError
+    with pytest.raises(error, match="cannot hold this update in 'm' exactly"):
+        jax.block_until_ready(wrap(update)(x, u.Q(jnp.array(1500), "m")))
 
 
-@pytest.mark.parametrize("wrap", [lambda f: f, jax.jit], ids=["eager", "jit"])
+@WRAPS
 @pytest.mark.parametrize("update", UPDATES)
-def test_integer_update_by_a_whole_factor_is_exact(update, wrap):
-    # exact in integers, whatever the precision of floats
-    x = u.Q(jnp.array([0, 2]), "mm")
-    got = wrap(update)(x, u.Q(jnp.array(16779), "m"))
+@pytest.mark.parametrize(
+    ("value", "unit_y", "unit_x", "exp"),
+    [
+        (2000, "m", "km", 2),
+        (-2000, "m", "km", -2),
+        (36, "km / h", "m / s", 10),  # a factor of 5 / 18
+        (3_000_000, "mm", "km", 3),
+        (16779, "m", "mm", 16779000),
+    ],
+)
+def test_integer_update_that_fits_is_exact(update, wrap, value, unit_y, unit_x, exp):
+    x = u.Q(jnp.array([0, 2]), unit_x)
+    got = wrap(update)(x, u.Q(jnp.array(value), unit_y))
     assert got.dtype == x.dtype
     assert got.unit == x.unit
-    np.testing.assert_array_equal(got.value, [16779000, 2])
+    np.testing.assert_array_equal(got.value, [exp, 2])
+
+
+def test_integer_update_is_not_rounded_through_floats():
+    """float32 cannot tell 20000001 m from 20000000 m."""
+    x = u.Q(jnp.array([0, 2]), "km")
+    assert x.at[0].set(u.Q(20_000_000, "m")).value[0] == 20_000
+    with pytest.raises(ValueError, match="exactly"):
+        x.at[0].set(u.Q(20_000_001, "m"))
+
+
+def test_integer_update_under_vmap():
+    x = u.Q(jnp.array([0, 2]), "km")
+    got = jax.vmap(x.at[0].set)(u.Q(jnp.array([1000, 5000]), "m"))
+    np.testing.assert_array_equal(got.value, [[1, 2], [5, 2]])
+
+
+def test_float_update_of_an_integer_quantity():
+    x = u.Q(jnp.array([0, 2]), "m")
+    got = x.at[0].set(u.Q(0.3, "km"))
+    assert got.dtype == x.dtype
+    np.testing.assert_array_equal(got.value, [300, 2])
+    with pytest.raises(ValueError, match="exactly"):
+        x.at[0].set(u.Q(0.3, "cm"))
 
 
 @pytest.mark.parametrize("dtype", ["int8", "int16"])
@@ -326,10 +362,31 @@ def test_integer_update_in_a_smaller_dtype_does_not_overflow(dtype):
     np.testing.assert_array_equal(got.value, [5000, 2])
 
 
-def test_integer_update_with_a_factor_too_big_for_the_dtype_raises():
-    x = u.Q(jnp.array([0, 2], "int8"), "m")
-    with pytest.raises(TypeError, match="cannot hold every update"):
-        x.at[0].set(u.Q(jnp.array(1, "int8"), "km"))
+@pytest.mark.parametrize(
+    ("dtype", "unit"), [("int8", "km"), ("int8", "mm"), ("int32", "lyr")]
+)
+def test_integer_update_with_a_factor_too_big_for_the_dtype_raises(dtype, unit):
+    x = u.Q(jnp.array([0, 2], dtype), "m")
+    with pytest.raises(TypeError, match="cannot hold this update"):
+        x.at[0].set(u.Q(jnp.array(1, dtype), unit))
+
+
+@pytest.mark.parametrize(
+    ("x", "unit_y"), [(jnp.array([0, 2]), "km"), (jnp.array([0.0, 2.0]), "mm")]
+)
+def test_update_that_needs_no_check_can_be_exported(x, unit_y):
+    """`jax.export` cannot export the host callback of `equinox.error_if`."""
+
+    def func(x, y):
+        return u.Q(x, "m").at[0].set(u.Q(y, unit_y)).value
+
+    exported = jax.export.export(jax.jit(func))(x, jnp.array(5))
+    np.testing.assert_allclose(exported.call(x, jnp.array(5)), func(x, 5))
+
+
+def test_integer_update_with_an_irrational_factor_raises():
+    with pytest.raises(TypeError, match="cannot hold this update"):
+        u.Q(jnp.array([0, 2]), "rad").at[0].set(u.Q(180, "deg"))
 
 
 def test_other_updates_convert_as_before():

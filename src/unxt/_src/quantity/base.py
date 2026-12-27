@@ -14,6 +14,7 @@ __all__ = ("AbstractQuantity", "is_any_quantity")
 import contextlib
 import functools as ft
 from collections.abc import Callable, Mapping
+from fractions import Fraction
 from types import ModuleType
 from typing import (
     TYPE_CHECKING,
@@ -1460,12 +1461,32 @@ class _QuantityIndexUpdateHelper(_IndexUpdateHelper):
         return f"_QuantityIndexUpdateHelper({self.array!r})"
 
 
+def _exact_ratio(factor: float, /) -> Fraction | None:
+    """Return the fraction that a conversion factor stands for, if it is simple.
+
+    A factor such as 0.001, as from m to km, is not exact as a float.
+
+    >>> _exact_ratio(0.001), _exact_ratio(1 / 3.6)
+    (Fraction(1, 1000), Fraction(5, 18))
+
+    >>> _exact_ratio(3.141592653589793 / 180) is None
+    True
+
+    """
+    options = [Fraction(factor).limit_denominator(10_000), Fraction(round(factor))]
+    if factor < 1:
+        options.append(Fraction(1, round(1 / factor)))
+    close = (x for x in options if np.isclose(float(x), factor, rtol=1e-14, atol=0))
+    return next(close, None)
+
+
 def update_value(name: str, operand: AbstractQuantity, updates: Any, /) -> ArrayLike:
     """Return the value of ``updates`` in the unit of ``operand``.
 
     ``x.at[...]`` keeps the dtype of ``x``. An integer ``x`` would cut 1.5 km to
-    1 km, so there the conversion must multiply by a whole number, as from km to
-    m. That depends on the units alone, so it does not change under `jax.jit`.
+    1 km, so there an update that is not a whole number raises an error. Under
+    `jax.jit` the values are not known, so there `equinox.error_if` raises it when
+    the compiled function runs.
     """
     unit_x, unit_y = operand.unit, getattr(updates, "unit", None)
     if (
@@ -1474,22 +1495,41 @@ def update_value(name: str, operand: AbstractQuantity, updates: Any, /) -> Array
         or not jnp.issubdtype(operand.dtype, jnp.integer)
     ):
         return uapi.ustrip(unit_x, updates)
-    factor = uapi.uconvert_value(unit_x, unit_y, 1.0)
-    whole = round(float(factor))
-    if not (
-        0 < whole <= jnp.iinfo(operand.dtype).max
-        and np.isclose(factor, whole, rtol=1e-12, atol=0)
-    ):
-        msg = (
-            f"{name}: an integer quantity in {unit_x.to_string()!r} cannot hold "
-            f"every update in {unit_y.to_string()!r}. Convert the quantity to a "
-            f"float dtype, or the update to {unit_x.to_string()!r}, first."
-        )
-        raise TypeError(msg)
+
+    msg = (
+        f"{name}: an integer quantity in {unit_x.to_string()!r} cannot hold this "
+        f"update in {unit_y.to_string()!r} exactly. Convert the quantity to a float "
+        "dtype first."
+    )
     value = jnp.asarray(uapi.ustrip(updates))
-    if jnp.issubdtype(value.dtype, jnp.integer):
-        value = value.astype(operand.dtype)  # e.g. int8 cannot hold the factor
-    return value * jnp.asarray(whole, dtype=value.dtype)
+    plain = isinstance(unit_x, AbstractUnit) and isinstance(unit_y, AbstractUnit)
+    if jnp.issubdtype(value.dtype, jnp.inexact) or not plain:
+        converted = jnp.asarray(uapi.ustrip(unit_x, updates))
+        value = jnp.round(converted)
+        # the conversion itself may be off by a rounding error
+        tol = 4 * jnp.finfo(converted.dtype).eps * jnp.abs(converted)
+        inexact = ~(jnp.abs(converted - value) <= tol)
+    else:
+        # in integers, as float32 is not exact above 2**24
+        value = value.astype(jnp.promote_types(value.dtype, operand.dtype))
+        ratio = _exact_ratio(float(uapi.uconvert_value(unit_x, unit_y, 1.0)))
+        if (
+            ratio is None
+            or ratio.numerator > jnp.iinfo(operand.dtype).max
+            or ratio.denominator > jnp.iinfo(value.dtype).max
+        ):
+            raise TypeError(msg)
+        if ratio.denominator == 1:  # always exact, so no check at run time
+            return (value * ratio.numerator).astype(operand.dtype)
+        inexact = value % ratio.denominator != 0
+        value = value // ratio.denominator * ratio.numerator
+
+    value, inexact = value.astype(operand.dtype), jnp.any(inexact)
+    if isinstance(inexact, jax.core.Tracer):
+        return eqx.error_if(value, inexact, msg)
+    if inexact:
+        raise ValueError(msg)
+    return value
 
 
 class _QuantityIndexUpdateRef(_IndexUpdateRef):

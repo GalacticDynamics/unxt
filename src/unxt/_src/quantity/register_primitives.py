@@ -5100,18 +5100,18 @@ def scatter_p_qvq(
     >>> quax.quaxify(lambda x, y: x.at[1].set(y))(x, u.Q(500.0, "m"))
     Quantity(Array([1. , 0.5, 3. ], dtype=float32), unit='km')
 
-    An integer quantity keeps its dtype, so the update must convert to a whole
-    number whatever its value:
+    An integer quantity keeps its dtype, so the update must be a whole number in
+    its unit:
 
-    >>> x = u.Q(jnp.array([1, 2, 3]), "m")
-    >>> x.at[1].set(u.Q(5, "km"))
-    Quantity(Array([   1, 5000,    3], dtype=int32), unit='m')
+    >>> x = u.Q(jnp.array([1, 2, 3]), "km")
+    >>> x.at[1].set(u.Q(5000, "m"))
+    Quantity(Array([1, 5, 3], dtype=int32), unit='km')
 
     >>> try:
-    ...     x.at[1].set(u.Q(5, "cm"))
-    ... except TypeError as e:
+    ...     x.at[1].set(u.Q(1500, "m"))
+    ... except ValueError as e:
     ...     print(str(e).split(". ")[0])
-    x.at[...].set: an integer quantity in 'm' cannot hold every update in 'cm'
+    x.at[...].set: an integer quantity in 'km' cannot hold this update in 'm' exactly
 
     """
     _require_one_unit("x.at[...].set", operand, updates)

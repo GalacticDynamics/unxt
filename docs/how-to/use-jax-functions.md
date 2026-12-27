@@ -122,7 +122,7 @@ Quantity(Array([1.   , 2.   , 0.301, 4.   ], dtype=float32), unit='m')
 
 ```
 
-An update never changes the dtype. An integer quantity therefore takes an update in another unit only if the conversion multiplies by a whole number, as from km to m. Any other update raises a `TypeError`, because integers would cut 1.5 km to 1 km. Convert the quantity to a float dtype first.
+An update never changes the dtype. An integer quantity in km can therefore take 2000 m, which is exactly 2 km, but 1500 m raises an error, because integers would cut it to 1 km. Under `jax.jit` the error comes when the compiled function runs. `jax.export` cannot export that check, so it needs a float quantity here; conversions by a whole number, as from km to m, have no check. To store such an update, convert the quantity to a float dtype first.
 
 For structural edits, `dataclasses.replace` (or `dataclassish.replace`) works on a quantity like any other dataclass:
 
