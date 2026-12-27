@@ -24,7 +24,7 @@ rejected
 
 ## `det` and `inv` and their unit assumptions
 
-`det` uses the product of the **main-diagonal** units, and `inv` requires a **uniform** unit that it can reciprocate — it raises `ValueError` on a heterogeneous-unit matrix, because a matrix inverse mixes entries and the per-element reciprocal would be wrong. These are exactly right for diagonal metrics and for matrices whose cofactor products share one physical dimension (the common case for coordinate metrics), but they are not general heterogeneous-unit determinants/inverses. Both require a 2-D matrix:
+`det` returns the product of the **main-diagonal** units, after converting the entries so that every product in the sum has that unit. This needs the units to have the form `row[i] * col[j]`, as those of a coordinate metric do. Other units are accepted only for a diagonal matrix, and `det` raises an error if an off-diagonal entry is not zero. `inv` requires a **uniform** unit that it can reciprocate — it raises `ValueError` on a heterogeneous-unit matrix, because a matrix inverse mixes entries and the per-element reciprocal would be wrong. Both require a 2-D matrix:
 
 ```{code-block} python
 >>> import quax
@@ -47,6 +47,32 @@ needs a 2-D matrix
 ...     print(str(e).split(";")[0])
 inv on a QuantityMatrix requires uniform units (all entries equal)
 ```
+
+## Comparing or adding entries needs convertible units
+
+An entry and its unit belong together, so an operation that moves entries moves their units too. This covers the transpose, `flip`, `roll`, `concatenate`, `split`, `reshape` and `ravel`.
+
+Functions such as `jnp.sort` compare or add entries along an axis. They first convert those entries to the unit of the first one, and raise an error if that is not possible:
+
+```{code-block} python
+>>> w = ul.QM(jnp.array([3.0, 2.0]), unit=("m", "km"))
+>>> qnp.max(w)
+Quantity(Array(2000., dtype=float32), unit='m')
+>>> from astropy.units import UnitConversionError
+>>> try:
+...     qnp.max(ul.QM(jnp.array([3.0, 2.0]), unit=("m", "s")))
+... except UnitConversionError:
+...     print("metres and seconds do not compare")
+metres and seconds do not compare
+```
+
+This covers `sort`, `max`, `min`, `argmax`, `argmin`, `sum`, `mean`, `cumsum`, `fft` and `pad`. Only the units along the axis in question matter, and batch axes have no units.
+
+The decompositions differ in what they ask of the units:
+
+- `cholesky` needs units of the form `row[i] * row[j]`, as in a covariance matrix. Row `i` of the factor has the unit `row[i]`.
+- `qr` and `lu` need convertible units within each column. `R` and `U` have the units of the columns, and `Q` and `L` are dimensionless.
+- `eigh` and `svd` need convertible units throughout, because their vectors are orthonormal.
 
 ## `diag` under `jax.jit` needs uniform units
 

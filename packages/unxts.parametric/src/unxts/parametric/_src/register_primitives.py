@@ -16,12 +16,12 @@ from astropy.units import (
 )
 from jax import lax
 from jaxtyping import ArrayLike
+from plum import type_unparametrized as type_np
 
 from unxts.api import ustrip
 
 from .base_parametric import AbstractParametricQuantity as ABCPQ  # noqa: N814
 from .parametric import ParametricQuantity
-from unxt._src.quantity.base import revalue
 from unxt.quantity import AbstractQuantity as ABCQ  # noqa: N814
 
 _pow = quax.quaxify(lax.pow)
@@ -71,7 +71,7 @@ def clamp_p_qqv(
     ParametricQuantity(Array([0, 1, 2], dtype=int32), unit='')
 
     """
-    return revalue(x, lax.clamp(ustrip(one, min), ustrip(one, x), max))
+    return type_np(x)(lax.clamp(ustrip(one, min), ustrip(one, x), max), unit=one)
 
 
 # ==============================================================================
@@ -135,7 +135,7 @@ def pow_p_vq(x: ArrayLike, y: ABCPQ["dimensionless"], /) -> ABCQ:
     ParametricQuantity(Array([8.], dtype=float32), unit='')
 
     """
-    return revalue(y, lax.pow(x, ustrip(y)))
+    return type_np(y)(lax.pow(x, ustrip(one, y)), unit=one)
 
 
 # ==============================================================================
@@ -159,4 +159,4 @@ def rem_p_uqv(
     ParametricQuantity(Array(1, dtype=int32...), unit='')
 
     """
-    return revalue(x, ustrip(x) % y)
+    return type_np(x)(lax.rem(ustrip(one, x), y), unit=one)

@@ -1774,8 +1774,8 @@ def test_fft_fft():
     """Test `fft.fft`."""
     x = u.Q(jnp.asarray([1.0, 2.0, 3.0, 4.0]), "m")
     got = jnp.fft.fft(x)
-    # FFT converts spatial domain to frequency domain, inverting units
-    exp = u.Q(jnp.fft.fft(x.value), "1/m")
+    # Each output is a weighted sum of the inputs, so it keeps their unit
+    exp = u.Q(jnp.fft.fft(x.value), "m")
 
     assert isinstance(got, u.Q)
     assert got.unit == exp.unit
@@ -1784,8 +1784,7 @@ def test_fft_fft():
 
 def test_fft_ifft():
     """Test `fft.ifft`."""
-    # Start with frequency domain (1/m), inverse FFT returns spatial (m)
-    x = u.Q(jnp.asarray([1.0, 2.0, 3.0, 4.0]), "1/m")
+    x = u.Q(jnp.asarray([1.0, 2.0, 3.0, 4.0]), "m")
     got = jnp.fft.ifft(x)
     exp = u.Q(jnp.fft.ifft(x.value), "m")
 
@@ -1798,8 +1797,7 @@ def test_fft_fftn():
     """Test `fft.fftn`."""
     x = u.Q(jnp.asarray([[1.0, 2.0], [3.0, 4.0]]), "m")
     got = jnp.fft.fftn(x)
-    # N-D FFT inverts units in all dimensions
-    exp = u.Q(jnp.fft.fftn(x.value), "1/m")
+    exp = u.Q(jnp.fft.fftn(x.value), "m")
 
     assert isinstance(got, u.Q)
     assert got.unit == exp.unit
@@ -1808,8 +1806,7 @@ def test_fft_fftn():
 
 def test_fft_ifftn():
     """Test `fft.ifftn`."""
-    # Start in frequency domain
-    x = u.Q(jnp.asarray([[1.0, 2.0], [3.0, 4.0]]), "1/m")
+    x = u.Q(jnp.asarray([[1.0, 2.0], [3.0, 4.0]]), "m")
     got = jnp.fft.ifftn(x)
     exp = u.Q(jnp.fft.ifftn(x.value), "m")
 
@@ -1822,7 +1819,7 @@ def test_fft_rfft():
     """Test `fft.rfft`."""
     x = u.Q(jnp.asarray([1.0, 2.0, 3.0, 4.0]), "m")
     got = jnp.fft.rfft(x)
-    exp = u.Q(jnp.fft.rfft(x.value), "1/m")
+    exp = u.Q(jnp.fft.rfft(x.value), "m")
 
     assert got.unit == exp.unit
     assert jnp.allclose(got.value, exp.value)
@@ -1830,8 +1827,7 @@ def test_fft_rfft():
 
 def test_fft_irfft():
     """Test `fft.irfft`."""
-    # Start in frequency domain
-    x = u.Q(jnp.asarray([1.0 + 0j, 2.0 + 1j, 3.0 + 0j]), "1/m")
+    x = u.Q(jnp.asarray([1.0 + 0j, 2.0 + 1j, 3.0 + 0j]), "m")
     got = jnp.fft.irfft(x)
     exp = u.Q(jnp.fft.irfft(x.value), "m")
 
@@ -1844,7 +1840,7 @@ def test_fft_rfftn():
     """Test `fft.rfftn`."""
     x = u.Q(jnp.asarray([[1.0, 2.0], [3.0, 4.0]]), "m")
     got = jnp.fft.rfftn(x)
-    exp = u.Q(jnp.fft.rfftn(x.value), "1/m")
+    exp = u.Q(jnp.fft.rfftn(x.value), "m")
 
     assert got.unit == exp.unit
     assert jnp.allclose(got.value, exp.value)
@@ -1852,8 +1848,7 @@ def test_fft_rfftn():
 
 def test_fft_irfftn():
     """Test `fft.irfftn`."""
-    # Start in frequency domain
-    x = u.Q(jnp.asarray([[1.0 + 0j, 2.0 + 1j], [3.0 + 0j, 4.0 + 1j]]), "1/m")
+    x = u.Q(jnp.asarray([[1.0 + 0j, 2.0 + 1j], [3.0 + 0j, 4.0 + 1j]]), "m")
     got = jnp.fft.irfftn(x)
     exp = u.Q(jnp.fft.irfftn(x.value), "m")
 
@@ -1865,7 +1860,7 @@ def test_fft_irfftn():
 def test_fft_hfft():
     """Test `fft.hfft`."""
     # hfft transforms Hermitian symmetric frequency domain to real spatial
-    x = u.Q(jnp.asarray([1.0 + 0j, 2.0 - 1j, 0.0 + 0j, 2.0 + 1j]), "1/m")
+    x = u.Q(jnp.asarray([1.0 + 0j, 2.0 - 1j, 0.0 + 0j, 2.0 + 1j]), "m")
     got = jnp.fft.hfft(x)
     exp = u.Q(jnp.fft.hfft(x.value), "m")
 
@@ -1879,7 +1874,7 @@ def test_fft_ihfft():
     # ihfft transforms real spatial to Hermitian frequency domain
     x = u.Q(jnp.asarray([1.0, 2.0, 3.0, 4.0]), "m")
     got = jnp.fft.ihfft(x)
-    exp = u.Q(jnp.fft.ihfft(x.value), "1/m")
+    exp = u.Q(jnp.fft.ihfft(x.value), "m")
 
     assert isinstance(got, u.Q)
     assert got.unit == exp.unit

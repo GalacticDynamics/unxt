@@ -4,9 +4,9 @@ __all__ = ("AllowValue",)
 
 from typing import Any, NoReturn
 
+import unxts.api as uapi
 from plum import dispatch
 
-import unxt_api as uapi
 from .base import AbstractQuantity
 
 

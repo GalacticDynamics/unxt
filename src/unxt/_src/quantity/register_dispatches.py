@@ -9,9 +9,9 @@ import jax
 import jax.numpy as jax_xp
 import plum
 from jaxtyping import ArrayLike
+from unxts.api import ustrip
 
 from .base import AbstractQuantity
-from unxt_api import ustrip
 
 # -----------------------------------------------
 

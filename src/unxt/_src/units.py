@@ -9,10 +9,10 @@ import contextlib
 from typing import Any, TypeAlias
 
 import astropy.units as apyu
+import unxts.api as uapi
 import wadler_lindig_parts as wlp
 from plum import dispatch
 
-import unxt_api as uapi
 from unxt.dims import AbstractDimension
 
 # ``FunctionUnitBase`` (mag/dex/dB) is a separate hierarchy from ``UnitBase``, so

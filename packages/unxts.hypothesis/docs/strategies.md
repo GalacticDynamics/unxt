@@ -55,17 +55,15 @@ def test_quantities_any_dimension(q):
 
 See also: `ust.DIMENSION_NAMES` for the full set of names, and `unxt.dimension` to construct dimensions directly from names. You can use `st.sampled_from(ust.DIMENSION_NAMES)` to create custom strategies using these names.
 
-### `derived_units(base, *, integer_powers=True, max_complexity=3)`
+### `derived_units(base)`
 
 Generate units that are dimensionally equivalent to a given base unit.
 
-This is a lower-level strategy that generates units by combining the base unit's decomposed forms and adding cancelling factors. It's useful when you want to generate various representations of the same physical dimension.
+This is a lower-level strategy that generates the base unit itself and its composed forms. It's useful when you want to generate various representations of the same physical dimension.
 
 **Parameters:**
 
 - `base` (str | Unit | SearchStrategy): Base unit (e.g., "m", "s", "kg") or a hypothesis strategy that generates such units.
-- `integer_powers` (bool): If True, only generate units with integer powers of base units (default: True).
-- `max_complexity` (int): Maximum number of additional base unit factors to combine (default: 3). Higher values create more complex compound units.
 
 **Returns:** `unxt.AbstractUnit`
 
@@ -94,8 +92,8 @@ def test_velocity_derived(unit):
     )
 
 
-# Control complexity
-@given(unit=ust.derived_units("kg", max_complexity=1))
+# A plain base unit
+@given(unit=ust.derived_units("kg"))
 def test_simple_mass_units(unit):
     assert u.dimension_of(unit) == u.dimension("mass")
 ```
@@ -107,7 +105,7 @@ Generate random `Unit` objects from astropy.
 **Parameters:**
 
 - `dimension` (str | Dimension | SearchStrategy, positional-only): The physical dimension of the unit. Defaults to the `named_dimensions()` strategy (units drawn across many dimensions). Examples: `"length"`, `"velocity"`, `"energy"`.
-- `**kwargs`: forwarded to `derived_units` — notably `integer_powers` (bool, default `True`) and `max_complexity` (int, default `3`; higher values give more complex compound units like `m^2/s`).
+- `**kwargs`: forwarded to `derived_units`.
 
 **Returns:** `unxt.AbstractUnit`
 
@@ -130,12 +128,6 @@ def test_any_unit(u):
 @given(length_unit=ust.units("length"))
 def test_length_unit(length_unit):
     assert u.dimension_of(length_unit) == u.dimension("length")
-
-
-# Generate complex compound units
-@given(u=ust.units(max_complexity=3))
-def test_complex_unit(u):
-    assert u is not None
 ```
 
 ## Quantities, angles and unit systems
@@ -203,7 +195,7 @@ def test_energy_quantity(q):
     q=ust.quantities(
         shape=st.integers(1, 10),
         dtype=st.sampled_from([np.float32, np.float64]),
-        unit=ust.units("length", max_complexity=1),
+        unit=ust.units("length"),
     )
 )
 def test_custom_quantity(q):

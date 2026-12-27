@@ -3,11 +3,11 @@
 __all__: tuple[str, ...] = ()
 
 from plum import conversion_method
+from unxts.api import unit_of, ustrip
 
 from .angle import Angle
 from .base import AbstractQuantity
 from .quantity import Quantity
-from unxt_api import unit_of, ustrip
 
 
 @conversion_method(type_from=AbstractQuantity, type_to=Quantity)  # type: ignore[arg-type]

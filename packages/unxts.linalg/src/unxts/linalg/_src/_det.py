@@ -19,8 +19,11 @@ Supported transforms:
 import functools as ft
 import operator
 
+import astropy.units as apyu
+import equinox as eqx
 import jax.core
 import jax.numpy as jnp
+import numpy as np
 import quax
 from jax import lax
 from jax.extend import core as jexc
@@ -28,7 +31,7 @@ from jax.interpreters import ad as jax_ad, batching as jax_batching, mlir as jax
 from jaxtyping import Array
 
 import unxt as u
-from ._quantity_matrix import QuantityMatrix
+from ._quantity_matrix import QuantityMatrix, _scale_factors
 
 det_p = jexc.Primitive("det")
 det_p.multiple_results = False
@@ -191,10 +194,13 @@ jax_batching.primitive_batchers[det_p] = _det_batch
 def _det_p_QuantityMatrix(x: QuantityMatrix, /) -> "u.AbstractQuantity":
     """Compute the determinant of a 2-D :class:`~unxts.linalg.QuantityMatrix`.
 
-    The numeric value is computed via ``det_p.bind(x.value)``.  The unit
-    is the product of the main-diagonal units — valid for diagonal metrics
-    and any matrix where all cofactor products share the same physical
-    dimension (e.g. coordinate metric tensors).
+    The unit is the product of the main-diagonal units.
+
+    A determinant sums products that take one entry from each row and column, so
+    it has a unit only if entry ``[i, j]`` has a unit ``row[i] * col[j]``. The
+    entries are first converted to such units. Units that do not have that form
+    are accepted for a diagonal matrix, where only one product is not zero. Any
+    other matrix raises an error.
 
     Examples
     --------
@@ -212,12 +218,41 @@ def _det_p_QuantityMatrix(x: QuantityMatrix, /) -> "u.AbstractQuantity":
     >>> quax.quaxify(det)(A)
     Quantity(Array(6., dtype=float32), unit='m4')
 
+    Entries are converted, so mixing ``m`` and ``km`` is fine:
+
+    >>> B = QuantityMatrix(
+    ...     jnp.array([[1.0, 2.0], [3.0, 4.0]]), unit=(("m", "m"), ("m", "km"))
+    ... )
+    >>> quax.quaxify(det)(B).uconvert("m2")
+    Quantity(Array(3994., dtype=float32), unit='m2')
+
     """
     if x.ndim != 2:
         raise ValueError(
             f"det_p QuantityMatrix dispatch requires a 2-D unit structure, got ndim={x.ndim}"
         )
-    det_val = det_p.bind(x.value)
-    n = x.unit.shape[0]
-    det_unit = ft.reduce(operator.mul, (x.unit[i, i] for i in range(n)))
-    return u.Q(det_val, det_unit)
+    units = x.unit._units
+    det_unit = ft.reduce(operator.mul, units.diagonal())
+    if x.unit.is_uniform:
+        return u.Q(det_p.bind(x.value), det_unit)
+
+    # The units ``row[i] * col[j]``, taking the first column and row as they are.
+    target = np.multiply(units[:, :1], units[:1, :] / units[:1, :1])
+    try:
+        factors = _scale_factors(target, units)
+    except apyu.UnitConversionError:
+        off_diagonal = ~np.eye(len(units), dtype=bool)
+        value = eqx.error_if(
+            x.value,
+            jnp.any(jnp.where(off_diagonal, x.value, 0) != 0),
+            f"det of a QuantityMatrix with units {x.unit.to_string()} is only "
+            "defined if the matrix is diagonal, because the products of its "
+            "entries have different dimensions.",
+        )
+        return u.Q(det_p.bind(value), det_unit)
+
+    dtype = jnp.result_type(x.value, 1.0)
+    det_val = det_p.bind(x.value * jnp.asarray(factors, dtype=dtype))
+    # From the product of the target's diagonal to that of the matrix's own.
+    scale = float(np.prod(np.diagonal(factors)))
+    return u.Q(det_val / jnp.asarray(scale, dtype=dtype), det_unit)
