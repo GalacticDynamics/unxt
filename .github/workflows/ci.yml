@@ -714,6 +714,74 @@ jobs:
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
 
+  # Every other job tests the packages with this repository's `unxt`. This one
+  # uses the oldest `unxt` that each package says it supports, from PyPI, so that
+  # a package can't start using newer `unxt` API without raising its minimum.
+  test-oldest-unxt:
+    name: ${{ matrix.package }} with its oldest unxt
+    runs-on: ubuntu-latest
+    needs: [setup, format, smoke]
+    strategy:
+      fail-fast: false
+      matrix:
+        package:
+          - unxts.hypothesis
+          - unxts.interop.gala
+          - unxts.interop.matplotlib
+          - unxts.interop.numpyro
+          - unxts.interop.xarray
+          - unxts.linalg
+          - unxts.parametric
+        include:
+          # These tests check the message of an error that `unxt` raises. Older
+          # versions raise a different one.
+          - package: unxts.linalg
+            pytest-args: --ignore=packages/unxts.linalg/tests/unit/test_scatter.py
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          python-version: ${{ needs.setup.outputs.oldest-python }}
+
+      - name: Find the oldest unxt
+        id: oldest
+        env:
+          PACKAGE: ${{ matrix.package }}
+        run: |
+          version=$(grep -oP '"unxt>=\K[0-9.]+(?=")' "packages/$PACKAGE/pyproject.toml")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          status=$(curl -sS --retry 3 -o /dev/null -w '%{http_code}' "https://pypi.org/pypi/unxt/$version/json")
+          case "$status" in
+            200) echo "released=true" >> "$GITHUB_OUTPUT" ;;
+            404) echo "::notice::$PACKAGE needs unxt $version, which is not released yet, so there is no older unxt to test." ;;
+            *) echo "::error::PyPI answered $status for unxt $version"; exit 1 ;;
+          esac
+
+      # The other dependencies are the ones in `uv.lock`, so that a new release of
+      # one of them can't break this job. `--no-sources` takes `unxt` from PyPI
+      # and not from this repository.
+      - name: Install
+        if: steps.oldest.outputs.released
+        env:
+          PACKAGE: ${{ matrix.package }}
+          UNXT_VERSION: ${{ steps.oldest.outputs.version }}
+        run: |
+          uv export --quiet --frozen --package "$PACKAGE" --no-default-groups --group test --no-emit-workspace --no-hashes --output-file constraints.txt
+          uv venv
+          uv pip install --no-sources --constraints constraints.txt --group "packages/$PACKAGE/pyproject.toml:test" "./packages/$PACKAGE" "unxt==$UNXT_VERSION"
+
+      - name: Test package
+        if: steps.oldest.outputs.released
+        env:
+          PACKAGE: ${{ matrix.package }}
+          PYTEST_ARGS: ${{ matrix.pytest-args }}
+        run: |
+          # `PYTEST_ARGS` is unquoted because it can be empty.
+          .venv/bin/pytest "packages/$PACKAGE/tests" $PYTEST_ARGS -n logical --dist=loadfile
+
   test-newest:
     name: Newest supported deps
     runs-on: ubuntu-latest
@@ -814,6 +882,7 @@ jobs:
         tests-unxts-parametric,
         tests-unxts-linalg,
         test-oldest,
+        test-oldest-unxt,
         test-newest,
         test-interoperability,
       ]
