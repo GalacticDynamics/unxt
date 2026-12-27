@@ -46,6 +46,7 @@ from dataclassish import field_items
 from .mixins import AstropyQuantityCompatMixin, IPythonReprMixin, NumPyCompatMixin
 from .value import StaticValue, custom_pdoc_no_kind, custom_pdoc_noarray
 from unxt._src import fmt  # noqa: F401  # registers ``abbrev`` and the aliases
+from unxt._src.utils import known_value
 from unxt.config import config
 from unxt.units import AbstractUnit
 
@@ -1485,8 +1486,9 @@ def update_value(name: str, operand: AbstractQuantity, updates: Any, /) -> Array
 
     ``x.at[...]`` keeps the dtype of ``x``. An integer ``x`` would cut 1.5 km to
     1 km, so there an update that is not a whole number raises an error. Under
-    `jax.jit` the values are not known, so there `equinox.error_if` raises it when
-    the compiled function runs.
+    `jax.jit` the values are not known, so there the conversion itself must keep
+    whole numbers whole, as from km to m. A check when the compiled function runs
+    would need a host callback, which `jax.export` cannot export.
     """
     unit_x, unit_y = operand.unit, getattr(updates, "unit", None)
     if (
@@ -1501,14 +1503,23 @@ def update_value(name: str, operand: AbstractQuantity, updates: Any, /) -> Array
         f"update in {unit_y.to_string()!r} exactly. Convert the quantity to a float "
         "dtype first."
     )
-    value = jnp.asarray(uapi.ustrip(updates))
+    value = uapi.ustrip(updates)
+    traced = (known := known_value(value)) is None
+    if not traced:
+        value = known
+    traced_msg = (
+        f"{msg} The update is not known under `jax.jit` or `jax.vmap`, so it cannot "
+        "be checked."
+    )
     plain = isinstance(unit_x, AbstractUnit) and isinstance(unit_y, AbstractUnit)
     if jnp.issubdtype(value.dtype, jnp.inexact) or not plain:
-        converted = jnp.asarray(uapi.ustrip(unit_x, updates))
-        value = jnp.round(converted)
+        if traced:
+            raise TypeError(traced_msg)
+        converted = np.asarray(uapi.uconvert_value(unit_x, unit_y, value))
+        value = np.round(converted)
         # the conversion itself may be off by a rounding error
-        tol = 4 * jnp.finfo(converted.dtype).eps * jnp.abs(converted)
-        inexact = ~(jnp.abs(converted - value) <= tol)
+        tol = 4 * np.finfo(value.dtype).eps * np.abs(converted)
+        inexact = ~(np.abs(converted - value) <= tol)
     else:
         # in integers, as float32 is not exact above 2**24
         value = value.astype(jnp.promote_types(value.dtype, operand.dtype))
@@ -1521,15 +1532,14 @@ def update_value(name: str, operand: AbstractQuantity, updates: Any, /) -> Array
             raise TypeError(msg)
         if ratio.denominator == 1:  # always exact, so no check at run time
             return (value * ratio.numerator).astype(operand.dtype)
+        if traced:
+            raise TypeError(traced_msg)
         inexact = value % ratio.denominator != 0
         value = value // ratio.denominator * ratio.numerator
 
-    value, inexact = value.astype(operand.dtype), jnp.any(inexact)
-    if isinstance(inexact, jax.core.Tracer):
-        return eqx.error_if(value, inexact, msg)
-    if inexact:
+    if np.any(inexact):
         raise ValueError(msg)
-    return value
+    return value.astype(operand.dtype)
 
 
 class _QuantityIndexUpdateRef(_IndexUpdateRef):

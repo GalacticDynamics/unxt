@@ -7,8 +7,12 @@ __all__: tuple[str, ...] = ()
 
 from typing import Protocol, runtime_checkable
 
-from jax import dtypes
+import jax
+import numpy as np
+from jax import dtypes, lax
+from jax.extend import core as jex_core
 from jax.numpy import dtype as DType  # noqa: N812
+from jaxtyping import ArrayLike
 
 import quaxed.lax as qlax
 
@@ -74,3 +78,41 @@ def promote_dtypes_if_needed[HasDTypeT: HasDType](
         return promote_dtypes(*args)
 
     return args
+
+
+def known_value(x: ArrayLike, /) -> np.ndarray | None:
+    """Return the value of ``x``, or `None` if it is known only at run time.
+
+    Under `jax.jit` JAX traces even a constant, such as the 0 in ``q > 0``. The
+    tracer still refers to the constant, so no run-time check, which
+    `jax.export` could not export, is needed to look at its value.
+
+    If this version of JAX stores its constants in another way, the value counts
+    as not known.
+
+    >>> import jax
+    >>> known_value(2.0)
+    array(2.)
+
+    >>> seen = []
+    >>> def func(x):
+    ...     seen.extend([known_value(x), known_value(jax.numpy.zeros(2))])
+    >>> _ = jax.jit(func)(1.0)
+    >>> seen
+    [None, array([0., 0.], dtype=float32)]
+
+    """
+    if not isinstance(x, jax.core.Tracer):
+        return np.asarray(x)
+    if isinstance(val := getattr(x, "val", None), jex_core.Literal):
+        return np.asarray(val.val, dtype=x.dtype)
+    # a constant that was given the shape or dtype of the other operand
+    parent = getattr(x, "parent", None)
+    if getattr(parent, "primitive", None) in (
+        lax.broadcast_in_dim_p,
+        lax.convert_element_type_p,
+    ):
+        source = known_value(parent.in_tracers[0])
+        if source is not None and source.ndim == 0:
+            return np.full(x.shape, source, dtype=x.dtype)
+    return None
