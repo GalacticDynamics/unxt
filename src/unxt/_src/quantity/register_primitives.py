@@ -2286,12 +2286,19 @@ def dynamic_update_slice_p(
     >>> lax.dynamic_update_slice(q, update, (1,))
     Quantity(Array([1, 6, 7, 4, 5], dtype=int32), unit='m')
 
+    The update is converted to the operand's unit:
+
+    >>> q = u.Q([1.0, 2.0, 3.0], "km")
+    >>> lax.dynamic_update_slice(q, u.Q([500.0], "m"), (1,))
+    Quantity(Array([1. , 0.5, 3. ], dtype=float32), unit='km')
+
     """
+    # Converting integers gives floats, which the primitive would refuse to mix.
+    operand_v, update_v = promote_dtypes_if_needed(
+        (operand.dtype, update.dtype), ustrip(operand), ustrip(operand.unit, update)
+    )
     return revalue(
-        operand,
-        lax.dynamic_update_slice_p.bind(
-            ustrip(operand), ustrip(update), *indices, **kw
-        ),
+        operand, lax.dynamic_update_slice_p.bind(operand_v, update_v, *indices, **kw)
     )
 
 
