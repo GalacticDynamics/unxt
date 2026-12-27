@@ -131,6 +131,25 @@ def test_scatter_add_quantity_operand_and_updates():
     assert np.allclose(np.asarray(got.value), [1.0, 10.0, 1.0, 1.0])
 
 
+@pytest.mark.parametrize("jit", [False, True], ids=["eager", "jit"])
+@pytest.mark.parametrize("dtype", [float, int])
+def test_dynamic_update_slice_converts_the_update(dtype, jit):
+    """The update's unit was dropped, so 500 m was written as 500 km."""
+    fn = lambda x, y: lax.dynamic_update_slice(x, y, (1,))
+    f = quax.quaxify(jax.jit(fn) if jit else fn)
+    x = u.Q(jnp.asarray([1, 2, 3], dtype), "km")
+    got = f(x, u.Q(jnp.asarray([500], dtype), "m"))
+    assert got.unit == u.unit("km")
+    np.testing.assert_allclose(np.asarray(got.value), [1.0, 0.5, 3.0])
+
+
+def test_dynamic_update_slice_refuses_incompatible_units():
+    """A time cannot be written into an array of lengths."""
+    x = u.Q(jnp.ones(3), "km")
+    with pytest.raises(UnitConversionError):
+        quax.quaxify(lax.dynamic_update_slice)(x, u.Q(jnp.ones(1), "s"), (0,))
+
+
 @pytest.mark.parametrize(
     "shift", [lax.shift_left, lax.shift_right_arithmetic, lax.shift_right_logical]
 )
