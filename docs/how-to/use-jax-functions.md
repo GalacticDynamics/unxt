@@ -186,3 +186,31 @@ Branching on a _dimension_ is a different matter and is fine: dimensions are sta
 - {doc}`register-a-quax-rule` — if a primitive is missing, or you have your own array type.
 
 [quaxed]: https://github.com/GalacticDynamics/quaxed
+
+## Export a function
+
+`jax.export` can save a compiled function that takes or returns a `Quantity`, an `Angle` or a `QuantityMatrix`. The units are saved too, so a loaded function accepts only the units it was exported with. Saving needs the `flatbuffers` package.
+
+```{code-block} python
+>>> import jax
+>>> import jax.export
+>>> import quaxed.numpy as jnp
+>>> x = u.Q(jnp.array([1.0, -2.0]), "m")
+>>> exported = jax.export.export(jax.jit(lambda x: 2 * x.uconvert("km")))(x)
+>>> data = exported.serialize()
+>>> jax.export.deserialize(data).call(x)
+Quantity(Array([ 0.002, -0.004], dtype=float32), unit='km')
+
+```
+
+JAX cannot export a function that raises an error when it runs. `unxt` needs such a check if a rule depends on a value that JAX does not know yet, such as `x > y`, where `x` is in m and `y` is a plain array that must be 0 or infinite. Comparing with a constant, as in `x > 0`, needs no such check. For the other cases, let a failed check give NaN instead of an error:
+
+```{code-block} python
+>>> with u.config.runtime_checks.override(on_error="nan"):
+...     exported = jax.export.export(jax.jit(lambda x: jnp.pad(x, 1)))(x)
+>>> exported.call(x)
+Quantity(Array([ 0.,  1., -2.,  0.], dtype=float32), unit='m')
+
+```
+
+A comparison with NaN is `False`, except `!=`. Integers have no NaN, so an integer result of `pad` gets the largest integer. Changing this setting clears JAX's caches, so set it only around the export.

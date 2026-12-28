@@ -1,13 +1,14 @@
 # Configuration
 
-`unxt.config` controls how quantities render in `repr()` and `str()`. It is a [traitlets](https://traitlets.readthedocs.io/) `Configurable` with two nested sections:
+`unxt.config` controls how quantities render in `repr()` and `str()`, and what a failed run-time check does. It is a [traitlets](https://traitlets.readthedocs.io/) `Configurable` with three nested sections:
 
 | Object | Class | Controls |
 | --- | --- | --- |
 | `u.config.quantity_repr` | `QuantityReprConfig` | `repr()` of every quantity class |
 | `u.config.quantity_str` | `QuantityStrConfig` | `str()` of every quantity class |
+| `u.config.runtime_checks` | `RuntimeChecksConfig` | a check that fails in a compiled function |
 
-Each section holds the same four options with different defaults. For how to set them, see {doc}`../how-to/control-display`.
+The two display sections hold the same four options with different defaults. For how to set them, see {doc}`../how-to/control-display`. `runtime_checks` has one option, `on_error`: `"raise"` (the default) raises an error, and `"nan"` continues with NaN so that `jax.export` works. See {doc}`../how-to/use-jax-functions`.
 
 ```{code-block} python
 >>> import unxt as u
@@ -117,10 +118,11 @@ Q(1., unit='m')
 
 `unxt` reads the nearest `pyproject.toml` once, at import, searching upward from `Path.cwd()`. Only the keys present in the file are applied; every other setting keeps its default.
 
-| Section                           | Applies to               |
-| --------------------------------- | ------------------------ |
-| `[tool.unxts.unxt.quantity.repr]` | `u.config.quantity_repr` |
-| `[tool.unxts.unxt.quantity.str]`  | `u.config.quantity_str`  |
+| Section                            | Applies to                |
+| ---------------------------------- | ------------------------- |
+| `[tool.unxts.unxt.quantity.repr]`  | `u.config.quantity_repr`  |
+| `[tool.unxts.unxt.quantity.str]`   | `u.config.quantity_str`   |
+| `[tool.unxts.unxt.runtime_checks]` | `u.config.runtime_checks` |
 
 ```toml
 [tool.unxts.unxt.quantity.repr]

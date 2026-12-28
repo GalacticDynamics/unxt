@@ -982,6 +982,15 @@ wheels = [
 ]
 
 [[package]]
+name = "flatbuffers"
+version = "26.12.11"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/16/5e/b88b67bff5f878109d34db3b2c01054aea23d1934524e618ea57e546ff13/flatbuffers-26.12.11.tar.gz", hash = "sha256:9b2ec241bf7e98b82efd06f422308af4a47e5dbe920997caa4debc7318d532ca", size = 25925, upload-time = "2026-12-12T03:56:22.95Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/e6/7f/bcc7654037a71c703a330be75a85a76b0b548c8d0edbfe092a662d268724/flatbuffers-26.12.11-py3-none-any.whl", hash = "sha256:d66fbef33012bcb895eed8254f91ced8c3d5ef4ed6019ae3fe96195edd53e6b3", size = 30962, upload-time = "2026-12-12T03:56:21.984Z" },
+]
+
+[[package]]
 name = "fonttools"
 version = "4.63.0"
 source = { registry = "https://pypi.org/simple" }
@@ -4219,6 +4228,7 @@ build = [
 dev = [
     { name = "build" },
     { name = "cz-conventional-gitmoji" },
+    { name = "flatbuffers" },
     { name = "hypothesis", extra = ["numpy"] },
     { name = "ipykernel" },
     { name = "jax" },
@@ -4301,6 +4311,7 @@ pytest-benchmark-parallel = [
     { name = "pytest-xdist" },
 ]
 test = [
+    { name = "flatbuffers" },
     { name = "hypothesis", extra = ["numpy"] },
     { name = "pytest" },
     { name = "pytest-arraydiff" },
@@ -4313,6 +4324,7 @@ test = [
     { name = "sybil", extra = ["pytest"] },
 ]
 test-all = [
+    { name = "flatbuffers" },
     { name = "hypothesis", extra = ["numpy"] },
     { name = "matplotlib" },
     { name = "pytest" },
@@ -4408,6 +4420,7 @@ build = [{ name = "build", specifier = ">=1.3.0" }]
 dev = [
     { name = "build", specifier = ">=1.3.0" },
     { name = "cz-conventional-gitmoji", specifier = ">=0.6.1" },
+    { name = "flatbuffers", specifier = ">=24.3.25" },
     { name = "hypothesis", extras = ["numpy"], specifier = ">=6.138.14" },
     { name = "ipykernel", specifier = ">=6.29.5" },
     { name = "jax", extras = ["cpu"], specifier = ">=0.7.2" },
@@ -4488,6 +4501,7 @@ nox = [
 ]
 pytest-benchmark-parallel = [{ name = "pytest-xdist", specifier = ">=3.6.1" }]
 test = [
+    { name = "flatbuffers", specifier = ">=24.3.25" },
     { name = "hypothesis", extras = ["numpy"], specifier = ">=6.138.14" },
     { name = "pytest", specifier = ">=8.4.2" },
     { name = "pytest-arraydiff", specifier = ">=0.6.1" },
@@ -4500,6 +4514,7 @@ test = [
     { name = "sybil", extras = ["pytest"], specifier = ">=9.2.0" },
 ]
 test-all = [
+    { name = "flatbuffers", specifier = ">=24.3.25" },
     { name = "hypothesis", extras = ["numpy"], specifier = ">=6.138.14" },
     { name = "matplotlib", specifier = ">=3.8" },
     { name = "pytest", specifier = ">=8.4.2" },
@@ -4850,6 +4865,7 @@ dependencies = [
 
 [package.dev-dependencies]
 test = [
+    { name = "flatbuffers" },
     { name = "optional-dependencies" },
     { name = "pytest" },
     { name = "pytest-arraydiff" },
@@ -4872,6 +4888,7 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 test = [
+    { name = "flatbuffers", specifier = ">=24.3.25" },
     { name = "optional-dependencies", specifier = ">=0.4.1" },
     { name = "pytest", specifier = ">=8.4.2" },
     { name = "pytest-arraydiff", specifier = ">=0.6.1" },

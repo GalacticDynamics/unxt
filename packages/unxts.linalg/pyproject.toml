@@ -44,6 +44,7 @@ requires      = ["hatch-vcs", "hatchling"]
 
 [dependency-groups]
 test = [
+  "flatbuffers>=24.3.25",                           # `jax.export` needs it to save a function
   "optional-dependencies>=0.4.1",
   "pytest>=8.4.2",
   "pytest-arraydiff>=0.6.1",

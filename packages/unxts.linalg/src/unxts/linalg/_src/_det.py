@@ -19,7 +19,6 @@ import functools as ft
 import operator
 
 import astropy.units as apyu
-import equinox as eqx
 import jax.core
 import jax.numpy as jnp
 import numpy as np
@@ -31,6 +30,7 @@ from jaxtyping import Array
 
 import unxt as u
 from ._quantity_matrix import QuantityMatrix, _scale_factors
+from unxt._src.utils import error_if_else_nan
 
 det_p = jexc.Primitive("det")
 det_p.multiple_results = False
@@ -230,7 +230,7 @@ def _det_p_QuantityMatrix(x: QuantityMatrix, /) -> "u.AbstractQuantity":
         factors = _scale_factors(target, units)
     except apyu.UnitConversionError:
         off_diagonal = ~np.eye(len(units), dtype=bool)
-        value = eqx.error_if(
+        value = error_if_else_nan(
             x.value,
             jnp.any(jnp.where(off_diagonal, x.value, 0) != 0),
             f"det of a QuantityMatrix with units {x.unit.to_string()} is only "
