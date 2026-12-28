@@ -920,7 +920,7 @@ def test_reshape():
         " the quantity to raw constants, which unxt refuses for dimensionful"
         " quantities."
     ),
-    raises=jax.errors.JaxRuntimeError,
+    raises=RuntimeError,
     strict=True,
 )
 def test_hypot():
