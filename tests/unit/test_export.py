@@ -152,3 +152,23 @@ def test_a_compiled_function_does_not_keep_the_check_of_the_other_mode(set_globa
     np.testing.assert_array_equal(got.value, [False] * 3)
     with pytest.raises((RuntimeError, ValueError), match="Cannot compare"):
         jax.block_until_ready(func(Q, bad))
+
+
+def test_same_mode_keeps_compiled_functions() -> None:
+    """An override that does not change the mode does not clear JAX's caches."""
+    n_traces = 0
+
+    @jax.jit
+    def func(x):
+        nonlocal n_traces
+        n_traces += 1
+        return x + 1
+
+    func(1.0)
+    with u.config.runtime_checks.override(on_error="raise"):
+        func(1.0)
+    assert n_traces == 1
+
+    with NAN_MODE(on_error="nan"):
+        func(1.0)
+    assert n_traces == 2
