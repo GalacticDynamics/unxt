@@ -1,6 +1,6 @@
 # Errors
 
-`unitful` and `attach_units` raise `UnitfulError`, a subclass of `ValueError`, when a site's units are missing, inconsistent or unsupported. Most messages start with the name of the site. This page lists every message, grouped by what it is about. Text in angle brackets, such as `<name>`, stands for a value filled in at run time.
+`unitful`, `attach_units` and `log_prob` raise `UnitfulError`, a subclass of `ValueError`, when a site's units are missing, inconsistent or unsupported. Most messages start with the name of the site, which is `log_prob` for the function of that name. This page lists every message, grouped by what it is about. Text in angle brackets, such as `<name>`, stands for a value filled in at run time.
 
 ## Distribution parameters
 

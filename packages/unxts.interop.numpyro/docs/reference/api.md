@@ -11,5 +11,7 @@
 
 .. autofunction:: attach_units
 
+.. autofunction:: log_prob
+
 .. autoexception:: UnitfulError
 ```
