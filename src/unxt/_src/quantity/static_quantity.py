@@ -5,10 +5,11 @@
 
 __all__ = ("StaticQuantity",)
 
+from contextlib import AbstractContextManager, nullcontext
 from typing import Any, final
 
 import equinox as eqx
-import jax.core
+import jax
 import numpy as np
 import unxts.api as uapi
 import wadler_lindig as wl
@@ -19,6 +20,33 @@ from .base import AbstractQuantity, ArrayLikeSequence, same_unit_label
 from .quantity import Quantity
 from .value import TRACED_VALUE_MSG, StaticValue
 from unxt.units import AbstractUnit
+
+try:  # new in JAX 0.8
+    from jax import enable_x64 as _enable_x64
+except ImportError:  # gone in JAX 0.12
+    from jax.experimental import enable_x64 as _enable_x64
+
+
+def _is_narrowed(dtype: Any, /) -> bool:
+    """Whether JAX, as configured, cuts ``dtype`` to fewer bits."""
+    return jax.dtypes.canonicalize_dtype(dtype) != dtype
+
+
+def _x64_for(operands: Any, /) -> AbstractContextManager[Any]:
+    """Turn on 64-bit JAX if all operands are static and one of them needs it.
+
+    A JAX array among them, traced or not, leaves the choice to JAX.
+    """
+    leaves = jax.tree.leaves(operands, is_leaf=lambda x: isinstance(x, StaticQuantity))
+    arrays = [x.value.array if isinstance(x, StaticQuantity) else x for x in leaves]
+    if any(isinstance(x, jax.Array) for x in arrays) or not any(
+        isinstance(x, (np.ndarray, np.generic))
+        and x.dtype.kind in "iufc"
+        and _is_narrowed(x.dtype)
+        for x in arrays
+    ):
+        return nullcontext()
+    return _enable_x64(True)  # noqa: FBT003
 
 
 @final
@@ -55,12 +83,18 @@ class StaticQuantity(AbstractQuantity):
     >>> u.StaticQuantity(jnp.array([1.0, 2.0]), "m")
     StaticQuantity(array([1., 2.], dtype=float32), unit='m')
 
-    A 64-bit value is kept as it is, also by arithmetic and comparisons between
-    static quantities. (Floor division and remainder are the exception: they are
-    computed by JAX, which uses 32 bits unless ``jax_enable_x64`` is set.)
+    A 64-bit value is kept as it is, also by NumPy functions, by comparisons
+    between static quantities, and by arithmetic with static quantities, NumPy
+    values and Python numbers. (Floor division and remainder are the exception:
+    they are computed by JAX, which uses 32 bits unless ``jax_enable_x64`` is
+    set.)
 
     >>> -u.StaticQuantity(np.int64(2**40), "m")
     StaticQuantity(array(-1099511627776), unit='m')
+
+    >>> q64 = u.StaticQuantity(np.array([1.0, 2.0]), "m")
+    >>> (2 * q64).dtype, np.sum(q64).dtype
+    (dtype('float64'), dtype('float64'))
 
     The Wadler-Lindig representation hides the internal static wrapper:
 
@@ -146,6 +180,55 @@ class StaticQuantity(AbstractQuantity):
             # Label, not physical, equality -- see `same_unit_label`.
             return same_unit_label(self.unit, other.unit) and self.value == other.value
         return super().__eq__(other)
+
+    # ---------------------------------------------------------------
+    # 64-bit values
+
+    def _match(self, other: Any, /) -> Any:
+        """``other``, or a NumPy value if it is a Python number and this has 64 bits.
+
+        JAX would make a Python number a 32-bit array, and the result with it.
+        """
+        dtype = self.value.array.dtype
+        if type(other) not in (int, float, complex) or not _is_narrowed(dtype):
+            return other
+        return np.asarray(other, dtype=np.result_type(dtype, other))
+
+    def __add__(self, other: Any) -> Any:
+        return super().__add__(self._match(other))
+
+    def __radd__(self, other: Any) -> Any:
+        return super().__radd__(self._match(other))
+
+    def __sub__(self, other: Any) -> Any:
+        return super().__sub__(self._match(other))
+
+    def __rsub__(self, other: Any) -> Any:
+        return super().__rsub__(self._match(other))
+
+    def __mul__(self, other: Any) -> Any:
+        return super().__mul__(self._match(other))
+
+    def __rmul__(self, other: Any) -> Any:
+        return super().__rmul__(self._match(other))
+
+    def __truediv__(self, other: Any) -> Any:
+        return super().__truediv__(self._match(other))
+
+    def __rtruediv__(self, other: Any) -> Any:
+        return super().__rtruediv__(self._match(other))
+
+    def __array_function__(self, func: Any, types: Any, args: Any, kwargs: Any) -> Any:
+        """Dispatch to `quaxed.numpy`, in 64 bits if the static operands have them."""
+        with _x64_for((args, kwargs)):
+            return super().__array_function__(func, types, args, kwargs)
+
+    def __array_ufunc__(
+        self, ufunc: np.ufunc, method: str, *inputs: Any, **kwargs: Any
+    ) -> Any:
+        """Dispatch to `quaxed.numpy`, in 64 bits if the static operands have them."""
+        with _x64_for((inputs, kwargs)):
+            return super().__array_ufunc__(ufunc, method, *inputs, **kwargs)
 
     def __pdoc__(self, *, show_wrapper: bool = False, **kwargs: Any) -> wl.AbstractDoc:
         """Return the Wadler-Lindig representation of this class."""

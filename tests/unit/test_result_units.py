@@ -180,6 +180,55 @@ def test_static_values_keep_64_bits(func, exp):
     assert int(got.value.array) == exp
 
 
+FINE = 1 + 2.0**-40  # 1 in 32 bits
+
+
+@pytest.mark.skipif(jax.config.jax_enable_x64, reason="JAX keeps 64 bits itself")
+@pytest.mark.parametrize(
+    ("func", "exp"),
+    [
+        (lambda q: 2 * q, 2 * FINE),
+        (lambda q: q * 2.0, 2 * FINE),
+        (lambda q: q / 2, FINE / 2),
+        (lambda q: 1.0 / q, 1 / FINE),
+        (lambda q: q * u.StaticQuantity(1.0, "1 / m") + 1.0, FINE + 1),
+        (lambda q: 1 - q * u.StaticQuantity(1.0, "1 / m"), 1 - FINE),
+        (np.max, FINE),
+        (np.mean, FINE),
+        (lambda q: np.sum(q, axis=0), 2 * FINE),
+        (lambda q: np.concatenate([q, q])[3], FINE),
+        (lambda q: np.multiply(q, 2.0), 2 * FINE),
+        (np.add.reduce, 2 * FINE),
+    ],
+)
+def test_python_numbers_and_numpy_functions_keep_64_bits(func, exp):
+    got = func(u.StaticQuantity(np.array([FINE, FINE]), "m"))
+    assert isinstance(got, u.StaticQuantity)
+    assert got.dtype == np.float64
+    assert np.all(got.value.array == exp)
+    assert not jax.config.jax_enable_x64
+
+
+@pytest.mark.skipif(jax.config.jax_enable_x64, reason="JAX makes 64-bit arrays")
+def test_a_32_bit_static_quantity_stays_32_bit():
+    q = u.StaticQuantity(np.array([1.0, 2.0], dtype=np.float32), "m")
+    for got in (2.0 * q, q / 2, np.sum(q), np.concatenate([q, q])):
+        assert got.dtype == np.float32
+
+
+@pytest.mark.skipif(jax.config.jax_enable_x64, reason="JAX makes 64-bit arrays")
+def test_a_jax_operand_leaves_the_precision_to_jax():
+    q, x = u.StaticQuantity(np.array([FINE, FINE]), "m"), u.Q(jnp.ones(2), "m")
+    for got in (q + x, np.concatenate([q, x]), np.multiply(q, jnp.ones(2))):
+        assert got.dtype == np.float32
+
+
+def test_static_times_a_python_number_under_jit():
+    q = u.StaticQuantity(np.array([1.0, 2.0]), "m")
+    got = jax.jit(lambda x: x * u.ustrip("m", 2.0 * q))(jnp.ones(2))
+    assert np.array_equal(got, [2.0, 4.0])
+
+
 @pytest.mark.parametrize(
     ("func", "exp"),
     [
