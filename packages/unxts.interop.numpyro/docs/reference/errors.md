@@ -1,6 +1,6 @@
 # Errors
 
-`unitful` and `attach_units` raise `UnitfulError`, a subclass of `ValueError`, when a site's units are missing, inconsistent or unsupported. Most messages start with the name of the site. This page lists every message, grouped by what it is about. Text in angle brackets, such as `<name>`, stands for a value filled in at run time.
+`unitful`, `attach_units` and `strip_units` raise `UnitfulError`, a subclass of `ValueError`, when a site's units are missing, inconsistent or unsupported. Most messages start with the name of the site. This page lists every message, grouped by what it is about. Text in angle brackets, such as `<name>`, stands for a value filled in at run time.
 
 ## Distribution parameters
 
@@ -68,7 +68,7 @@ The message adds a sentence when `unitful` is used as a `with` context. Inferenc
   **Fix.** Move that handler inside `unitful`.
 
 `Site '<name>': <what> has dimension <dimension>, expected dimensionless.`
-: **When.** A `handlers.scale` factor or a `factor` site's `log_factor` has a dimension.
+: **When.** A `handlers.scale` factor, a `factor` site's `log_factor`, or a value given to `strip_units` for a site with no unit has a dimension.
   **Fix.** Pass a bare or dimensionless value.
 <!-- prettier-ignore-end -->
 
@@ -136,11 +136,11 @@ The message adds a sentence when `unitful` is used as a `with` context. Inferenc
   **Fix.** Give the bound the init value's dimension.
 <!-- prettier-ignore-end -->
 
-## `attach_units`
+## `attach_units` and `strip_units`
 
 <!-- prettier-ignore-start -->
 `The handler has no recorded sites: run the model first.`
-: **When.** `attach_units` gets a handler that has not run a model.
+: **When.** `attach_units` or `strip_units` gets a handler that has not run a model.
   **Fix.** Pass the handler that ran the inference.
 <!-- prettier-ignore-end -->
 

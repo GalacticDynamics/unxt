@@ -97,8 +97,11 @@ The body of a `numpyro.contrib.control_flow.scan` and each branch of a `cond` ru
 | `Predictive` | Gives bare samples. |
 | `log_likelihood` | Gives log densities per `usys` unit. They are not site values. |
 | `init_to_value` | Takes bare values in the unit of `usys`. |
+| `unconstrain_fn` | Takes bare values in their site units. Pass quantities through `strip_units` first. |
 
 `init_to_value` converts `Quantity` values only in a model with a `deterministic` site. NumPyro then runs the model through the handlers to transform them. In a model without one, NumPyro transforms the values while no handler runs. A `Quantity` at a site with a constrained support, such as a `HalfNormal` scale, then fails with a JAX `TypeError`. At an unconstrained site, it can come back as a `Quantity` in the unit given, next to bare samples at the other sites. `mcmc.print_summary()` fails on such a mixed dict.
+
+`unconstrain_fn` applies each site's transform to the `params` dict it is given, so no handler sees those values and a `Quantity` in it raises a unit conversion error, even in the site unit. `strip_units(params, handler)` gives the bare values it needs.
 
 For a custom guide:
 
@@ -107,6 +110,8 @@ For a custom guide:
 - A `VonMises` model site is in radians under any `usys`. Its guide site must then be a `VonMises` too, unless `usys` measures angles in radians.
 
 `attach_units(samples, handler)` wraps each site's array in the site unit `handler` recorded. Keys the handler never saw, such as `_sig_log_det`, pass through, and so do values that are already quantities. Each array becomes a plain `Quantity`, also at a site that gave the model a `u.Angle`. `attach_units` cannot check that the samples came from `handler`. A handler with another `usys` puts the wrong units on them, with no error.
+
+`strip_units(samples, handler)` is the inverse. It converts each `Quantity` to the site unit `handler` recorded and returns the bare value. Bare values and keys the handler never saw pass through. A site with no unit accepts only a dimensionless `Quantity`.
 
 ### NumPyro issue with cached samplers
 
