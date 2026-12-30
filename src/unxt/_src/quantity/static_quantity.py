@@ -18,6 +18,7 @@ from plum import add_promotion_rule
 
 from .base import AbstractQuantity, ArrayLikeSequence, same_unit_label
 from .quantity import Quantity
+from .register_ufuncs import _UFUNC_REGISTRY
 from .value import TRACED_VALUE_MSG, StaticValue
 from unxt.units import AbstractUnit
 
@@ -129,8 +130,9 @@ class StaticQuantity(AbstractQuantity):
     A 64-bit value is kept as it is, also by comparisons between static
     quantities, and by ``+``, ``-``, ``*`` and ``/`` with static quantities of the
     same dtype, NumPy values and Python numbers. The same holds for `numpy.sum`,
-    `numpy.mean`, `numpy.max`, `numpy.min` and `numpy.concatenate` of static
-    quantities, with no arguments other than ``axis`` and ``keepdims``.
+    `numpy.mean`, `numpy.max`, `numpy.min` and `numpy.concatenate` of a list
+    of static quantities, with no arguments other than ``axis`` and ``keepdims``.
+    The dtype follows NumPy, so ``int64`` with a NumPy ``uint64`` gives ``float64``.
 
     JAX takes part in the rest: arithmetic between static quantities of two
     dtypes, the quotient of two static integers, floor division, remainder,
@@ -277,7 +279,8 @@ class StaticQuantity(AbstractQuantity):
     ) -> Any:
         """Dispatch to `quaxed.numpy`, as the operators do."""
         binary = (np.add, np.subtract, np.multiply, np.divide)
-        if ufunc in binary and method == "__call__" and not kwargs:
+        registered = ufunc in _UFUNC_REGISTRY  # that handler goes first
+        if ufunc in binary and method == "__call__" and not kwargs and not registered:
             out = _arithmetic(ufunc, *inputs)
             if out is not None:
                 return out

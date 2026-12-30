@@ -14,6 +14,7 @@ import quaxed.numpy as qnp
 import quaxed.scipy.special as qsp
 
 import unxt as u
+from unxt._src.quantity import register_ufuncs
 
 M = u.Q([1.0, 2.0, 3.0], "m")
 
@@ -319,6 +320,23 @@ def test_a_long_double_operand_is_refused():
 
 def test_an_argmax_of_a_static_quantity_is_an_index():
     assert jnp.arange(5)[np.argmax(_static(FINE))] == 0
+
+
+def test_a_registered_ufunc_handler_goes_first(monkeypatch):
+    monkeypatch.setitem(
+        register_ufuncs._UFUNC_REGISTRY, np.multiply, lambda *_, **__: "handler"
+    )
+    q = _static(1.0)
+    assert np.multiply(q, 2.0) == "handler"
+    assert np.ones(2) * q == "handler"
+
+
+@pytest.mark.parametrize("dtype", ["uint64", "complex128"])
+def test_every_wide_dtype_keeps_64_bits(dtype):
+    q = u.StaticQuantity(np.array([2**40 + 1, 3], dtype=dtype), "m")
+    for got in (q * np.array(3, dtype=dtype), np.max(q) * np.array(3, dtype=dtype)):
+        assert got.value.array.dtype == dtype
+        assert got.value.array.flat[0] == (2**40 + 1) * 3
 
 
 @needs_x32
