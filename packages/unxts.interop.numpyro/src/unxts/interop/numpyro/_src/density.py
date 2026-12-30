@@ -45,11 +45,11 @@ def log_prob(
     >>> from unxts.interop.numpyro import log_prob
 
     >>> d = dist.Normal(u.Q(5000.0, "pc"), u.Q(2.0, "kpc"))
-    >>> log_prob(d, u.Q(6.0, "kpc"), "galactic").round(4)
-    Array(-1.7371, dtype=float32)
+    >>> print(f"{log_prob(d, u.Q(6.0, 'kpc'), 'galactic'):.4f}")
+    -1.7371
 
-    >>> dist.Normal(5.0, 2.0).log_prob(6.0).round(4)
-    Array(-1.7371, dtype=float32)
+    >>> print(f"{dist.Normal(5.0, 2.0).log_prob(6.0):.4f}")
+    -1.7371
 
     """
     if value is None:  # the site would be a latent one, with a random value
