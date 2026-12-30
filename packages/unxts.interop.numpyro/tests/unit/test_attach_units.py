@@ -75,7 +75,12 @@ def test_predictive_round_trip(usys):
 
 def test_strips_in_the_site_unit(run):
     bare = jnp.ones(3)
-    samples = {"m": Q(2000.0, "pc"), "s": bare, "b": Q(0.5, ""), "_x": Q(1.0, "s")}
+    samples = {
+        "m": Q(2000.0, "pc"),
+        "s": bare,
+        "b": Q(50.0, "percent"),
+        "_x": Q(1.0, "s"),
+    }
     out = strip_units(samples, run)
     assert not u.quantity.is_any_quantity(out["m"])
     assert jnp.allclose(out["m"], 2.0)
@@ -89,6 +94,18 @@ def test_strips_in_the_site_unit(run):
 def test_strip_dimensioned_value_at_unitless_site_raises(run):
     with pytest.raises(UnitfulError, match="Site 'b': value has dimension length"):
         strip_units({"b": Q(1.0, "kpc")}, run)
+
+
+def test_strip_wrong_dimension_names_the_site(run):
+    with pytest.raises(UnitfulError, match="Site 'm': value has dimension time"):
+        strip_units({"m": Q(1.0, "s")}, run)
+
+
+@pytest.mark.parametrize("site", ["m", "b"])
+def test_strip_container_of_quantities_raises(run, site):
+    for container in ([Q(1.0, "kpc")], {"a": Q(1.0, "kpc")}):
+        with pytest.raises(UnitfulError, match=f"Site '{site}': the value is a cont"):
+            strip_units({site: container}, run)
 
 
 def test_strip_unrun_handler_raises(usys):

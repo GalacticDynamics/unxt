@@ -48,7 +48,7 @@ The message adds a sentence when the bare parameter is a JAX tracer, such as `jn
 The message adds a sentence when `unitful` is used as a `with` context. Inference handlers then run inside it and set bare values. Wrap the model instead, as in `log_density(unitful(model, usys), ...)`.
 
 `Site '<name>': value has dimension <dimension>, expected <expected>.`
-: **When.** A value's dimension differs from the site's dimension.
+: **When.** A value's dimension differs from the site's dimension. This includes a value given to `strip_units`.
   **Fix.** Pass a value of the site's dimension.
 
 `Site '<name>': has unit <unit> in one place and <unit> in another. A site needs one unit in every call and in both branches of a cond.`
@@ -56,7 +56,7 @@ The message adds a sentence when `unitful` is used as a `with` context. Inferenc
   **Fix.** Give the site one dimension everywhere it appears.
 
 `Site '<name>': the value is a container that holds Quantities. unitful strips a value only when it is a Quantity itself; give each Quantity a site of its own, or pass one Quantity array.`
-: **When.** A `deterministic`, `param` or observed value is a dict, list or other container of quantities.
+: **When.** A `deterministic`, `param` or observed value, or a value given to `strip_units` for a recorded site, is a dict, list or other container of quantities.
   **Fix.** Give each `Quantity` its own site, or pass one `Quantity` array.
 
 `Site '<name>': a Quantity value was set at a site with no unit.`

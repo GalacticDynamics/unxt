@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from typing import Any
 
 import unxt as u
-from .handler import _dimensionless, unitful
+from .handler import _check_container, _dimensionless, _strip_in, unitful
 from .rules import UnitfulError, _is_q
 
 
@@ -61,8 +61,8 @@ def strip_units(samples: Mapping[str, Any], handler: unitful, /) -> dict[str, An
     of values before any handler sees it, such as
     `numpyro.infer.util.unconstrain_fn`. Bare values and keys the handler never
     saw pass through unchanged. A site recorded without a unit accepts only a
-    dimensionless Quantity and raises `UnitfulError` otherwise. At a site with a
-    unit, a Quantity of another dimension raises a unit conversion error.
+    dimensionless Quantity. A Quantity of another dimension, or a container that
+    holds Quantities, raises `UnitfulError`.
 
     Examples
     --------
@@ -87,10 +87,13 @@ def strip_units(samples: Mapping[str, Any], handler: unitful, /) -> dict[str, An
     units = _site_units(handler)
 
     def strip(k: str, v: Any) -> Any:
-        if k not in units or not _is_q(v):
+        if k not in units:
+            return v
+        _check_container(k, v)
+        if not _is_q(v):
             return v
         if units[k] is None:
             return _dimensionless(k, "value", v)
-        return u.ustrip(units[k], v)
+        return _strip_in(k, units[k], v)
 
     return {k: strip(k, v) for k, v in samples.items()}
