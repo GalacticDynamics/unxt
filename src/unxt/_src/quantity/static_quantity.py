@@ -38,9 +38,13 @@ def _is_narrowed(x: Any, /) -> bool:
 
 def _is_plain(x: Any, /) -> bool:
     """Whether `x` is a Python number, or a NumPy scalar or array of numbers."""
-    # Not `isinstance` for arrays: an `astropy.units.Quantity` is an `ndarray`.
-    return type(x) in (bool, int, float, complex) or (
-        (type(x) is np.ndarray or isinstance(x, np.generic)) and x.dtype.kind in "biufc"
+    # Exact types: an `astropy.units.Quantity` is an `ndarray` too.
+    exact = (bool, int, float, complex, np.ndarray)
+    dtype = getattr(x, "dtype", np.dtype(float))  # Python numbers have none
+    return (
+        (type(x) in exact or isinstance(x, np.generic))
+        and dtype.kind in "biufc"
+        and dtype.char not in "gG"  # JAX has no long double, so refuse it there
     )
 
 
@@ -123,12 +127,16 @@ class StaticQuantity(AbstractQuantity):
     StaticQuantity(array([1., 2.], dtype=float32), unit='m')
 
     A 64-bit value is kept as it is, also by comparisons between static
-    quantities, and by ``+``, ``-``, ``*`` and ``/`` with static quantities, NumPy
-    values and Python numbers. The same holds for `numpy.sum`, `numpy.mean`,
-    `numpy.max`, `numpy.min` and `numpy.concatenate` of static quantities. JAX
-    computes the rest: floor division, remainder, powers that are not integers,
-    the quotient of two static integers and other NumPy functions. It uses 32
-    bits unless ``jax_enable_x64`` is set.
+    quantities, and by ``+``, ``-``, ``*`` and ``/`` with static quantities of the
+    same dtype, NumPy values and Python numbers. The same holds for `numpy.sum`,
+    `numpy.mean`, `numpy.max`, `numpy.min` and `numpy.concatenate` of static
+    quantities, with no arguments other than ``axis`` and ``keepdims``.
+
+    JAX takes part in the rest: arithmetic between static quantities of two
+    dtypes, the quotient of two static integers, floor division, remainder,
+    powers that are not integers and other NumPy functions. It uses 32 bits
+    unless ``jax_enable_x64`` is set, so the result can lose digits, or be wrong
+    for a large integer.
 
     >>> -u.StaticQuantity(np.int64(2**40), "m")
     StaticQuantity(array(-1099511627776), unit='m')

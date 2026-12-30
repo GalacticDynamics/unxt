@@ -295,6 +295,28 @@ def test_a_numpy_function_leaves_jax_in_32_bits(func):
         assert later.dtype == np.float32
 
 
+@pytest.mark.parametrize("func", [np.sum, np.max])
+def test_a_bare_start_value_of_a_reduction_is_refused(func):
+    with pytest.raises(UnitConversionError):
+        func(_static(FINE), initial=9.0)
+
+
+def test_other_ufunc_arguments_and_methods_are_not_ignored():
+    q = _static(1.0)
+    assert np.add.reduce(q).unit == u.unit("m")
+    for kw in ({"out": np.zeros(2)}, {"where": np.array([True, False])}):
+        with pytest.raises(NotImplementedError):
+            np.multiply(q, 2.0, **kw)
+
+
+@pytest.mark.skipif(
+    np.dtype(np.longdouble) == np.float64, reason="long double is float64"
+)
+def test_a_long_double_operand_is_refused():
+    with pytest.raises((TypeError, ValueError), match=r"float128|longdouble"):
+        _static(1.0) * np.longdouble(2)
+
+
 def test_an_argmax_of_a_static_quantity_is_an_index():
     assert jnp.arange(5)[np.argmax(_static(FINE))] == 0
 
