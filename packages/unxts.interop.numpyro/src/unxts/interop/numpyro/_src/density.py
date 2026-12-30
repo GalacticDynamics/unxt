@@ -2,6 +2,7 @@
 
 __all__ = ("log_prob",)
 
+import re
 from typing import Any
 
 import numpyro
@@ -11,6 +12,7 @@ from numpyro import handlers
 
 import unxt as u
 from .handler import unitful
+from .rules import UnitfulError, carrying_params
 
 _SITE = "log_prob"  # the site name in error messages
 
@@ -24,6 +26,8 @@ def log_prob(
     unit: Any = None,
 ) -> Array:
     """Return the log density of `d` at `value`, per unit of `usys`.
+
+    A `VonMises` is the exception: its density is always per radian.
 
     `d.log_prob` does not work on a distribution with Quantity parameters. This
     treats `d` as an observed site of a model under `unitful`, so the same rules
@@ -48,12 +52,23 @@ def log_prob(
     Array(-1.7371, dtype=float32)
 
     """
+    if value is None:  # the site would be a latent one, with a random value
+        msg = "log_prob needs a value, got None."
+        raise TypeError(msg)
     units = None if unit is None else {_SITE: unit}
 
     def model() -> None:
         numpyro.sample(_SITE, d, obs=value)
 
     # The block hides this site from the handlers of a surrounding model.
-    with handlers.block():
-        site = handlers.trace(unitful(model, usys, units=units)).get_trace()[_SITE]
+    try:
+        with handlers.block():
+            site = handlers.trace(unitful(model, usys, units=units)).get_trace()[_SITE]
+    except UnitfulError as e:
+        # `unitful` advises its `units=`, which here is this function's `unit=`.
+        msg = re.sub(rf"units=\{{'{_SITE}': (.+?)\}}( to unitful)?", r"unit=\1", str(e))
+        msg = msg.replace("units=", "unit=")
+        if unit is None and "expected dimensionless" in msg and not carrying_params(d):
+            msg += " A family with no unit rule needs its unit, as in unit='kpc'."
+        raise UnitfulError(msg) from e
     return site["fn"].log_prob(site["value"])

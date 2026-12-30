@@ -63,8 +63,14 @@ def test_a_family_without_a_rule_needs_its_unit(usys):
     np.testing.assert_allclose(
         log_prob(d, x, usys, unit="kpc"), d.log_prob(2.0), rtol=1e-6
     )
-    with pytest.raises(UnitfulError, match="expected dimensionless"):
+    with pytest.raises(UnitfulError, match=r"expected dimensionless.*unit='kpc'"):
         log_prob(d, x, usys)
+
+
+def test_the_unit_sets_the_dimension(usys):
+    d = dist.LogNormal(0.0, 1.0)
+    got = log_prob(d, Q(2e3, "kyr"), usys, unit="Myr")
+    np.testing.assert_allclose(got, d.log_prob(2.0), rtol=1e-6)
 
 
 @pytest.mark.parametrize(
@@ -78,6 +84,35 @@ def test_a_family_without_a_rule_needs_its_unit(usys):
 def test_errors(d, x, match, usys):
     with pytest.raises(UnitfulError, match=match):
         log_prob(d, x, usys)
+
+
+@pytest.mark.parametrize(
+    ("d", "unit", "match"),
+    [
+        (dist.LogNormal(0.0, 1.0), "pc", r"pass unit='kpc'\.$"),
+        (dist.LogNormal(0.0, 1.0), "nonsense", "unit= takes a dimension or a unit"),
+        (dist.LogNormal(Q(0.0, "kpc"), 1.0), None, r"usys and pass unit='kpc'\.$"),
+    ],
+)
+def test_errors_name_the_unit_argument(d, unit, match, usys):
+    """The `units=` of `unitful` cannot reach this site."""
+    with pytest.raises(UnitfulError, match=match) as e:
+        log_prob(d, Q(1.0, "kpc"), usys, unit=unit)
+    assert "Site 'log_prob'" in str(e.value)
+    assert "units=" not in str(e.value)
+    assert "to unitful" not in str(e.value)
+
+
+@pytest.mark.parametrize("d", [dist.Normal(Q(0.0, "kpc"), Q(1.0, "kpc")), dist.Delta()])
+def test_a_missing_value_raises(d, usys):
+    """In a seeded model it would be drawn at random."""
+    with handlers.seed(rng_seed=0), pytest.raises(TypeError, match="needs a value"):
+        log_prob(d, None, usys)
+
+
+def test_unit_is_keyword_only(usys):
+    with pytest.raises(TypeError, match="positional"):
+        log_prob(dist.LogNormal(0.0, 1.0), Q(1.0, "kpc"), usys, "kpc")
 
 
 def test_jit_grad_and_vmap(usys):

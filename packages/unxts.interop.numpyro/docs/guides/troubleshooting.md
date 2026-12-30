@@ -16,6 +16,10 @@ In `broadcast_to` or `reshape`, while building a `StudentT`, `Beta`, `Dirichlet`
 : **Cause.** NumPyro's constructor rejects a `Quantity` parameter. `Dirichlet` and `Categorical` do so only when NumPyro validation is on. A `Categorical` with `probs=` raises `AttributeError: 'Quantity' object has no attribute 'sum'` instead.
   **Fix.** Pass the parameter as a bare number ({doc}`../reference/unit-rules`).
 
+In `log` or another function, when you call `d.log_prob(value)`
+: **Cause.** The method computes on the `Quantity` parameters of `d`.
+  **Fix.** Use the function `log_prob(d, value, usys)` ({doc}`evaluate-a-density`).
+
 In `take`, from `numpyro.subsample`
 : **Fix.** Index the data with the plate's indices ({doc}`mask-and-subsample`).
 
