@@ -42,7 +42,6 @@ from .static_quantity import StaticQuantity
 from .value import StaticValue
 from unxt._src.units import AbstractUnit
 from unxt._src.utils import (
-    JAX_VERSION,
     error_if_else_nan,
     known_value,
     promote_dtypes,
@@ -52,6 +51,9 @@ from unxt._src.utils import (
 # JAX can bind axis params as NumPy integers (e.g. ``(np.int64(1),)``), not only
 # ``int``; ``SupportsIndex`` admits both.
 Axes: TypeAlias = tuple[SupportsIndex, ...]
+
+#: The running JAX release, e.g. ``(0, 11, 2)``.
+JAX_VERSION: tuple[int, ...] = jax.version.__version_info__
 
 # Every JAX version guard below compares against `JAX_VERSION`, naming the
 # release that introduced the primitive it guards. Never probe with `hasattr`:
@@ -2080,19 +2082,6 @@ def _integer_ratio(x: ABCQ, y: ABCQ, xp: Any, /) -> ArrayLike | None:
     return xp.trunc(ustrip(common, x) / ustrip(common, y)).astype(x.dtype)
 
 
-def _np_div(x: ArrayLike, y: ArrayLike, /) -> ArrayLike:
-    """``lax.div`` on NumPy values of one dtype."""
-    # Integer division must *truncate toward zero* to match ``lax.div_p`` (and so
-    # the plain-``Quantity`` rule); plain floor division rounds toward -inf, which
-    # disagrees for negative operands. ``x - np.fmod(x, y)`` is exactly
-    # divisible by ``y``, so ``np.floor_divide`` there (floor == truncate on an
-    # exact quotient) gives the truncated result without a float round-trip.
-    # Float dtypes use true division.
-    if jnp.issubdtype(x.dtype, jnp.integer):
-        return np.floor_divide(x - np.fmod(x, y), y)
-    return np.divide(x, y)
-
-
 @quax.register(lax.div_p)
 def div_p_sqsq(x: StaticQuantity, y: StaticQuantity, /) -> StaticQuantity:
     """Division of two StaticQuantities.
@@ -2126,7 +2115,18 @@ def div_p_sqsq(x: StaticQuantity, y: StaticQuantity, /) -> StaticQuantity:
     u = unit(x.unit / y.unit)
     xv, yv = ustrip(x), ustrip(y)
     xv, yv = promote_dtypes_if_needed((x.dtype, y.dtype), xv, yv)
-    return StaticQuantity(_np_div(xv, yv), unit=u)
+    # Integer division must *truncate toward zero* to match ``lax.div_p`` (and so
+    # the plain-``Quantity`` rule); plain floor division rounds toward -inf, which
+    # disagrees for negative operands. ``xv - np.fmod(xv, yv)`` is exactly
+    # divisible by ``yv``, so ``np.floor_divide`` there (floor == truncate on an
+    # exact quotient) gives the truncated result without a float round-trip.
+    # Float dtypes use true division.
+    result = (
+        np.floor_divide(xv - np.fmod(xv, yv), yv)
+        if jnp.issubdtype(xv.dtype, jnp.integer)
+        else np.divide(xv, yv)
+    )
+    return StaticQuantity(result, unit=u)
 
 
 @quax.register(lax.div_p)
@@ -2187,7 +2187,7 @@ def div_p_vq(x: ArrayLike, y: ABCQ, /) -> ABCQ:
 
     """
     u = (1 / y.unit).unit  # TODO: better construction of the unit
-    return type_np(y)(_exact(_np_div, lax.div, x, ustrip(y)), unit=u)
+    return type_np(y)(lax.div(x, ustrip(y)), unit=u)
 
 
 @quax.register(lax.div_p)

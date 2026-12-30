@@ -7,7 +7,7 @@ import jax.export
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from astropy.units import UnitConversionError
+from astropy.units import UnitConversionError, km
 
 import quaxed.lax as qlax
 import quaxed.numpy as qnp
@@ -181,49 +181,149 @@ def test_static_values_keep_64_bits(func, exp):
 
 
 FINE = 1 + 2.0**-40  # 1 in 32 bits
+ODD = 2**40 + 1  # 2**40 in float32, and 1 in int32
+OPERATORS = {
+    np.add: operator.add,
+    np.subtract: operator.sub,
+    np.multiply: operator.mul,
+    np.divide: operator.truediv,
+}
+needs_x32 = pytest.mark.skipif(
+    jax.config.jax_enable_x64, reason="JAX keeps 64 bits itself"
+)
 
 
-@pytest.mark.skipif(jax.config.jax_enable_x64, reason="JAX keeps 64 bits itself")
+def _static(value, unit="m"):
+    return u.StaticQuantity(np.array([value, value]), unit)
+
+
+@needs_x32
+@pytest.mark.parametrize("func", [np.add, np.subtract, np.multiply, np.divide])
+@pytest.mark.parametrize("value", [np.array([1.1, 3.3]), np.array([ODD, 3])], ids=str)
 @pytest.mark.parametrize(
-    ("func", "exp"),
+    "other",
     [
-        (lambda q: 2 * q, 2 * FINE),
-        (lambda q: q * 2.0, 2 * FINE),
-        (lambda q: q / 2, FINE / 2),
-        (lambda q: 1.0 / q, 1 / FINE),
-        (lambda q: q * u.StaticQuantity(1.0, "1 / m") + 1.0, FINE + 1),
-        (lambda q: 1.0 + q * u.StaticQuantity(1.0, "1 / m"), FINE + 1),
-        (lambda q: 1 - q * u.StaticQuantity(1.0, "1 / m"), 1 - FINE),
-        (np.max, FINE),
-        (np.mean, FINE),
-        (lambda q: np.sum(q, axis=0), 2 * FINE),
-        (lambda q: np.concatenate([q, q])[3], FINE),
-        (lambda q: np.multiply(q, 2.0), 2 * FINE),
-        (np.add.reduce, 2 * FINE),
+        3,
+        0.1,
+        True,
+        0.1 + 0.3j,
+        np.float64(0.1),
+        np.float32(0.1),
+        np.int64(ODD),
+        np.array([0.1, 0.7]),
+        np.array([2, 5], np.int8),
+    ],
+    ids=repr,
+)
+def test_arithmetic_with_a_plain_number_is_that_of_numpy(func, value, other):
+    """Exactly, so `other` keeps its 64 bits too."""
+    op = OPERATORS[func]
+    unit = "" if func in (np.add, np.subtract) else "m"
+    q = u.StaticQuantity(value, unit)
+    for got, exp in (
+        (op(q, other), func(value, other)),
+        (op(other, q), func(other, value)),
+        (func(q, other), func(value, other)),
+        (func(other, q), func(other, value)),
+    ):
+        assert isinstance(got, u.StaticQuantity)
+        assert got.dtype == exp.dtype
+        assert np.array_equal(got.value.array, exp)
+    assert op(q, other).unit == u.unit(unit)
+    assert op(other, q).unit == u.unit("1 / m" if func is np.divide else unit)
+
+
+@needs_x32
+def test_a_sum_with_a_plain_number_needs_a_dimensionless_quantity():
+    got = _static(FINE, "km / m") + 0.1
+    assert got.unit == u.unit("")
+    assert np.all(got.value.array == 1000 * FINE + 0.1)
+    for func in (operator.add, operator.sub):
+        for args in ((_static(1.0), 0.1), (0.1, _static(1.0))):
+            with pytest.raises(UnitConversionError):
+                func(*args)
+
+
+@needs_x32
+@pytest.mark.parametrize(
+    ("func", "value", "exp"),
+    [
+        (np.max, FINE, FINE),
+        (np.min, FINE, FINE),
+        (np.mean, FINE, FINE),
+        (np.mean, ODD, float(ODD)),
+        (lambda q: np.sum(q, axis=0, keepdims=True), FINE, 2 * FINE),
+        (lambda q: np.sum(q, 0), FINE, 2 * FINE),
+        (lambda q: np.concatenate([q, q])[3], FINE, FINE),
+        (
+            lambda q: np.concatenate((q, _static(FINE, "km")), axis=0)[3],
+            FINE,
+            1000 * FINE,
+        ),
     ],
 )
-def test_python_numbers_and_numpy_functions_keep_64_bits(func, exp):
-    got = func(u.StaticQuantity(np.array([FINE, FINE]), "m"))
+def test_numpy_functions_keep_64_bits(func, value, exp):
+    got = func(_static(value))
     assert isinstance(got, u.StaticQuantity)
     assert got.dtype == np.float64
     assert np.all(got.value.array == exp)
-    assert not jax.config.jax_enable_x64
 
 
-@pytest.mark.skipif(jax.config.jax_enable_x64, reason="JAX makes 64-bit arrays")
+@needs_x32
+@pytest.mark.parametrize(
+    "func",
+    [
+        np.median,
+        np.argmax,
+        np.isinf,
+        np.nansum,
+        lambda q: np.clip(q, q[0], q[1]),
+        lambda q: np.where(np.array([True, False]), q, q),
+        lambda q: np.sum(q, where=np.array([True, False])),
+        lambda q: np.multiply(q, 2.0),
+        np.sum,
+    ],
+)
+def test_a_numpy_function_leaves_jax_in_32_bits(func):
+    """Nothing in 64 bits escapes into JAX, now or in a later use of `q`."""
+    q = _static(FINE)
+    got = func(q)
+    if not isinstance(got, u.StaticQuantity):
+        assert got.dtype in (np.float32, np.int32, bool)
+    assert jnp.asarray(q.value.array).dtype == np.float32
+    for later in (q * jnp.ones(2), q / jnp.ones(2), q + u.Q(jnp.ones(2), "m")):
+        assert later.dtype == np.float32
+
+
+def test_an_argmax_of_a_static_quantity_is_an_index():
+    assert jnp.arange(5)[np.argmax(_static(FINE))] == 0
+
+
+@needs_x32
 def test_a_32_bit_static_quantity_stays_32_bit():
     q = u.StaticQuantity(np.array([1.0, 2.0], dtype=np.float32), "m")
     for got in (2.0 * q, q / 2, np.sum(q), np.concatenate([q, q])):
         assert got.dtype == np.float32
 
 
-@pytest.mark.skipif(jax.config.jax_enable_x64, reason="JAX makes 64-bit arrays")
+@needs_x32
 def test_a_jax_operand_leaves_the_precision_to_jax():
-    q, x = u.StaticQuantity(np.array([FINE, FINE]), "m"), u.Q(jnp.ones(2), "m")
+    q, x = _static(FINE), u.Q(jnp.ones(2), "m")
     for got in (q + x, np.concatenate([q, x]), np.multiply(q, jnp.ones(2))):
         assert got.dtype == np.float32
 
 
+def test_a_foreign_quantity_keeps_its_unit():
+    got = _static(1.0) * (np.ones(2) * km)
+    assert u.unit_of(got) == u.unit("m km")
+
+
+def test_a_numpy_function_checks_the_units():
+    with pytest.raises(UnitConversionError):
+        np.concatenate([_static(1.0), _static(1.0, "s")])
+
+
+@pytest.mark.skipif(jax.config.jax_enable_x64, reason="the traced x has 32 bits")
 def test_static_times_a_python_number_under_jit():
     q = u.StaticQuantity(np.array([1.0, 2.0]), "m")
     got = jax.jit(lambda x: x * u.ustrip("m", 2.0 * q))(jnp.ones(2))

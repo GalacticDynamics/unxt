@@ -5,49 +5,87 @@
 
 __all__ = ("StaticQuantity",)
 
-from contextlib import AbstractContextManager, nullcontext
 from typing import Any, final
 
 import equinox as eqx
-import jax
+import jax.core
 import numpy as np
 import unxts.api as uapi
 import wadler_lindig as wl
+from astropy.units import dimensionless_unscaled as one
 from jaxtyping import ArrayLike
 from plum import add_promotion_rule
 
 from .base import AbstractQuantity, ArrayLikeSequence, same_unit_label
 from .quantity import Quantity
 from .value import TRACED_VALUE_MSG, StaticValue
-from unxt._src.utils import JAX_VERSION
 from unxt.units import AbstractUnit
 
-# It moved in JAX 0.8, and JAX 0.12 removed the old one.
-_enable_x64 = (
-    jax.enable_x64 if JAX_VERSION >= (0, 8, 0) else jax.experimental.enable_x64
-)
+# What JAX cuts to 32 bits, unless ``jax_enable_x64`` is set
+_WIDE = tuple(np.dtype(t) for t in ("int64", "uint64", "float64", "complex128"))
+
+# NumPy functions of one quantity whose result has its unit
+_KEEPS_UNIT = (np.sum, np.mean, np.max, np.min, np.amax, np.amin)
 
 
-def _is_narrowed(dtype: Any, /) -> bool:
-    """Whether JAX, as configured, cuts ``dtype`` to fewer bits."""
-    return jax.dtypes.canonicalize_dtype(dtype) != dtype
+def _is_narrowed(x: Any, /) -> bool:
+    """Whether `x` is a static quantity that JAX, as configured, cuts to 32 bits."""
+    if not isinstance(x, StaticQuantity):
+        return False
+    dtype = x.value.array.dtype
+    return dtype in _WIDE and jax.dtypes.canonicalize_dtype(dtype) != dtype
 
 
-def _x64_for(operands: Any, /) -> AbstractContextManager[Any]:
-    """Turn on 64-bit JAX if all operands are static and one of them needs it.
+def _is_plain(x: Any, /) -> bool:
+    """Whether `x` is a Python number, or a NumPy scalar or array of numbers."""
+    # Not `isinstance` for arrays: an `astropy.units.Quantity` is an `ndarray`.
+    return type(x) in (bool, int, float, complex) or (
+        (type(x) is np.ndarray or isinstance(x, np.generic)) and x.dtype.kind in "biufc"
+    )
 
-    A JAX array among them, traced or not, leaves the choice to JAX.
+
+def _arithmetic(func: np.ufunc, x: Any, y: Any, /) -> Any:
+    """Return ``func(x, y)`` computed by NumPy, or None to leave it to JAX.
+
+    NumPy computes it if one operand is a static quantity that JAX would narrow
+    and the other is a plain number or array. JAX would round that other one to 32
+    bits before a rule for quantities sees it.
     """
-    leaves = jax.tree.leaves(operands, is_leaf=lambda x: isinstance(x, StaticQuantity))
-    arrays = [x.value.array if isinstance(x, StaticQuantity) else x for x in leaves]
-    if any(isinstance(x, jax.Array) for x in arrays) or not any(
-        isinstance(x, (np.ndarray, np.generic))
-        and x.dtype.kind in "iufc"
-        and _is_narrowed(x.dtype)
-        for x in arrays
-    ):
-        return nullcontext()
-    return _enable_x64(True)  # noqa: FBT003
+    if _is_narrowed(x) and _is_plain(y):
+        q = x
+    elif _is_narrowed(y) and _is_plain(x):
+        q = y
+    else:
+        return None
+    if func in (np.add, np.subtract):  # a plain number has no unit
+        q = uapi.uconvert(one, q)
+    value = q.value.array
+    if _is_plain(y):
+        return StaticQuantity(func(value, y), q.unit)
+    return StaticQuantity(func(x, value), q.unit**-1 if func is np.divide else q.unit)
+
+
+def _in_numpy(func: Any, args: Any, kwargs: Any, /) -> Any:
+    """Evaluate a NumPy function in NumPy, or return None to leave it to JAX."""
+    if func in _KEEPS_UNIT:
+        if (
+            len(args) in (1, 2)
+            and _is_narrowed(args[0])
+            and kwargs.keys() <= {"axis", "keepdims"}
+        ):
+            q, *axis = args
+            return StaticQuantity(func(q.value.array, *axis, **kwargs), q.unit)
+    elif func is np.concatenate and len(args) in (1, 2) and kwargs.keys() <= {"axis"}:
+        qs, *axis = args
+        if (
+            isinstance(qs, (list, tuple))
+            and all(isinstance(q, StaticQuantity) for q in qs)
+            and any(map(_is_narrowed, qs))
+        ):
+            unit = qs[0].unit
+            arrays = [uapi.ustrip(unit, q) for q in qs]
+            return StaticQuantity(func(arrays, *axis, **kwargs), unit)
+    return None
 
 
 @final
@@ -84,11 +122,13 @@ class StaticQuantity(AbstractQuantity):
     >>> u.StaticQuantity(jnp.array([1.0, 2.0]), "m")
     StaticQuantity(array([1., 2.], dtype=float32), unit='m')
 
-    A 64-bit value is kept as it is, also by NumPy functions, by comparisons
-    between static quantities, and by arithmetic with static quantities, NumPy
-    values and Python numbers. (Floor division and remainder are the exception:
-    they are computed by JAX, which uses 32 bits unless ``jax_enable_x64`` is
-    set.)
+    A 64-bit value is kept as it is, also by comparisons between static
+    quantities, and by ``+``, ``-``, ``*`` and ``/`` with static quantities, NumPy
+    values and Python numbers. The same holds for `numpy.sum`, `numpy.mean`,
+    `numpy.max`, `numpy.min` and `numpy.concatenate` of static quantities. JAX
+    computes the rest: floor division, remainder, powers that are not integers,
+    the quotient of two static integers and other NumPy functions. It uses 32
+    bits unless ``jax_enable_x64`` is set.
 
     >>> -u.StaticQuantity(np.int64(2**40), "m")
     StaticQuantity(array(-1099511627776), unit='m')
@@ -185,51 +225,55 @@ class StaticQuantity(AbstractQuantity):
     # ---------------------------------------------------------------
     # 64-bit values
 
-    def _match(self, other: Any, /) -> Any:
-        """``other``, or a NumPy value if it is a Python number and this has 64 bits.
-
-        JAX would make a Python number a 32-bit array, and the result with it.
-        """
-        dtype = self.value.array.dtype
-        if type(other) not in (int, float, complex) or not _is_narrowed(dtype):
-            return other
-        return np.asarray(other, dtype=np.result_type(dtype, other))
-
     def __add__(self, other: Any) -> Any:
-        return super().__add__(self._match(other))
+        out = _arithmetic(np.add, self, other)
+        return super().__add__(other) if out is None else out
 
     def __radd__(self, other: Any) -> Any:
-        return super().__radd__(self._match(other))
+        out = _arithmetic(np.add, other, self)
+        return super().__radd__(other) if out is None else out
 
     def __sub__(self, other: Any) -> Any:
-        return super().__sub__(self._match(other))
+        out = _arithmetic(np.subtract, self, other)
+        return super().__sub__(other) if out is None else out
 
     def __rsub__(self, other: Any) -> Any:
-        return super().__rsub__(self._match(other))
+        out = _arithmetic(np.subtract, other, self)
+        return super().__rsub__(other) if out is None else out
 
     def __mul__(self, other: Any) -> Any:
-        return super().__mul__(self._match(other))
+        out = _arithmetic(np.multiply, self, other)
+        return super().__mul__(other) if out is None else out
 
     def __rmul__(self, other: Any) -> Any:
-        return super().__rmul__(self._match(other))
+        out = _arithmetic(np.multiply, other, self)
+        return super().__rmul__(other) if out is None else out
 
     def __truediv__(self, other: Any) -> Any:
-        return super().__truediv__(self._match(other))
+        out = _arithmetic(np.divide, self, other)
+        return super().__truediv__(other) if out is None else out
 
     def __rtruediv__(self, other: Any) -> Any:
-        return super().__rtruediv__(self._match(other))
+        out = _arithmetic(np.divide, other, self)
+        return super().__rtruediv__(other) if out is None else out
 
     def __array_function__(self, func: Any, types: Any, args: Any, kwargs: Any) -> Any:
-        """Dispatch to `quaxed.numpy`, in 64 bits if the static operands have them."""
-        with _x64_for((args, kwargs)):
-            return super().__array_function__(func, types, args, kwargs)
+        """Dispatch to `quaxed.numpy`, or stay in NumPy to keep 64 bits."""
+        out = _in_numpy(func, args, kwargs)
+        if out is not None:
+            return out
+        return super().__array_function__(func, types, args, kwargs)
 
     def __array_ufunc__(
         self, ufunc: np.ufunc, method: str, *inputs: Any, **kwargs: Any
     ) -> Any:
-        """Dispatch to `quaxed.numpy`, in 64 bits if the static operands have them."""
-        with _x64_for((inputs, kwargs)):
-            return super().__array_ufunc__(ufunc, method, *inputs, **kwargs)
+        """Dispatch to `quaxed.numpy`, as the operators do."""
+        binary = (np.add, np.subtract, np.multiply, np.divide)
+        if ufunc in binary and method == "__call__" and not kwargs:
+            out = _arithmetic(ufunc, *inputs)
+            if out is not None:
+                return out
+        return super().__array_ufunc__(ufunc, method, *inputs, **kwargs)
 
     def __pdoc__(self, *, show_wrapper: bool = False, **kwargs: Any) -> wl.AbstractDoc:
         """Return the Wadler-Lindig representation of this class."""
