@@ -20,6 +20,9 @@ import quaxed.lax as qlax
 
 from unxt._src.config import config
 
+#: The running JAX release, e.g. ``(0, 11, 2)``.
+JAX_VERSION: tuple[int, ...] = jax.version.__version_info__
+
 
 @runtime_checkable
 class HasDType(Protocol):

@@ -192,6 +192,7 @@ FINE = 1 + 2.0**-40  # 1 in 32 bits
         (lambda q: q / 2, FINE / 2),
         (lambda q: 1.0 / q, 1 / FINE),
         (lambda q: q * u.StaticQuantity(1.0, "1 / m") + 1.0, FINE + 1),
+        (lambda q: 1.0 + q * u.StaticQuantity(1.0, "1 / m"), FINE + 1),
         (lambda q: 1 - q * u.StaticQuantity(1.0, "1 / m"), 1 - FINE),
         (np.max, FINE),
         (np.mean, FINE),

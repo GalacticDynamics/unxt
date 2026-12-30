@@ -19,12 +19,13 @@ from plum import add_promotion_rule
 from .base import AbstractQuantity, ArrayLikeSequence, same_unit_label
 from .quantity import Quantity
 from .value import TRACED_VALUE_MSG, StaticValue
+from unxt._src.utils import JAX_VERSION
 from unxt.units import AbstractUnit
 
-try:  # new in JAX 0.8
-    from jax import enable_x64 as _enable_x64
-except ImportError:  # gone in JAX 0.12
-    from jax.experimental import enable_x64 as _enable_x64
+# It moved in JAX 0.8, and JAX 0.12 removed the old one.
+_enable_x64 = (
+    jax.enable_x64 if JAX_VERSION >= (0, 8, 0) else jax.experimental.enable_x64
+)
 
 
 def _is_narrowed(dtype: Any, /) -> bool:

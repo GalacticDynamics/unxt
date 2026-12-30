@@ -42,6 +42,7 @@ from .static_quantity import StaticQuantity
 from .value import StaticValue
 from unxt._src.units import AbstractUnit
 from unxt._src.utils import (
+    JAX_VERSION,
     error_if_else_nan,
     known_value,
     promote_dtypes,
@@ -51,9 +52,6 @@ from unxt._src.utils import (
 # JAX can bind axis params as NumPy integers (e.g. ``(np.int64(1),)``), not only
 # ``int``; ``SupportsIndex`` admits both.
 Axes: TypeAlias = tuple[SupportsIndex, ...]
-
-#: The running JAX release, e.g. ``(0, 11, 2)``.
-JAX_VERSION: tuple[int, ...] = jax.version.__version_info__
 
 # Every JAX version guard below compares against `JAX_VERSION`, naming the
 # release that introduced the primitive it guards. Never probe with `hasattr`:
