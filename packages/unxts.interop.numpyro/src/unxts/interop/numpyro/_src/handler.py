@@ -283,7 +283,7 @@ class unitful(Messenger):  # noqa: N801  (NumPyro handler naming)
             usys = u.unitsystem(usys)
         if not isinstance(usys, u.AbstractUnitSystem):
             msg = (
-                "unitful needs a unit system, such as u.unitsystems.galactic "
+                "usys must be a unit system, such as u.unitsystems.galactic "
                 f"or 'galactic', got {usys!r}."
             )
             raise TypeError(msg)

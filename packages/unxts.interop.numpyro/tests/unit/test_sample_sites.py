@@ -772,9 +772,9 @@ def test_usys_is_checked_at_construction():
         return numpyro.sample("m", dist.Normal(Q(0.0, "pc"), Q(3.0, "pc")))
 
     assert unitful(m, "galactic").usys == u.unitsystems.galactic
-    with pytest.raises(TypeError, match=r"unitful needs a unit system.*None"):
+    with pytest.raises(TypeError, match=r"usys must be a unit system.*None"):
         unitful(m, None)
-    with pytest.raises(TypeError, match="unitful needs a unit system"):
+    with pytest.raises(TypeError, match="usys must be a unit system"):
         unitful(m, {"length": "kpc"})
 
 

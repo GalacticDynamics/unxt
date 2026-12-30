@@ -63,7 +63,7 @@ def test_a_family_without_a_rule_needs_its_unit(usys):
     np.testing.assert_allclose(
         log_prob(d, x, usys, unit="kpc"), d.log_prob(2.0), rtol=1e-6
     )
-    with pytest.raises(UnitfulError, match=r"expected dimensionless.*unit='kpc'"):
+    with pytest.raises(UnitfulError, match=r"expected dimensionless.*pass unit=\."):
         log_prob(d, x, usys)
 
 
@@ -108,6 +108,30 @@ def test_a_missing_value_raises(d, usys):
     """In a seeded model it would be drawn at random."""
     with handlers.seed(rng_seed=0), pytest.raises(TypeError, match="needs a value"):
         log_prob(d, None, usys)
+
+
+@pytest.mark.parametrize(
+    ("d", "unit"),
+    [
+        (dist.Normal(0.0, 1.0), None),
+        (dist.Poisson(3.0), None),
+        (dist.LogNormal(0.0, 1.0), "dimensionless"),
+    ],
+    ids=["has-a-rule", "a-count", "unit-given"],
+)
+def test_no_advice_to_pass_a_unit_that_cannot_help(d, unit, usys):
+    with pytest.raises(UnitfulError, match=r"expected dimensionless\.$"):
+        log_prob(d, Q(1.0, "kpc"), usys, unit=unit)
+
+
+def test_a_missing_unit_system_raises():
+    with pytest.raises(TypeError, match=r"usys must be a unit system.*None"):
+        log_prob(dist.Normal(0.0, 1.0), 0.5, None)
+
+
+def test_distribution_and_value_are_positional_only(usys):
+    with pytest.raises(TypeError, match="positional-only"):
+        log_prob(d=dist.Normal(0.0, 1.0), value=0.5, usys=usys)
 
 
 def test_unit_is_keyword_only(usys):

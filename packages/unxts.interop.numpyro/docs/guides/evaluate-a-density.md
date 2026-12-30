@@ -27,7 +27,7 @@ This model draws a distance from a wide proposal and corrects it to the prior wi
 
 ```
 
-The proposal is wider than the prior. That matters if you use the correction as an importance weight: with a narrower proposal, a few draws would carry most of the weight.
+If you use the correction as an importance weight, choose a proposal that covers the prior, as here. One that is much narrower rarely draws from the tails of the prior, and the few draws there get very large weights.
 
 The result is the density of the prior:
 
@@ -37,7 +37,7 @@ The result is the density of the prior:
 
 ```
 
-The density is per unit of the unit system. Use the one that the model runs under. In a difference of two such densities of one variable the choice cancels, but in a single one it does not. A `VonMises` is the exception: its density is always per radian.
+The density is per unit of the unit system. Use the one that the model runs under. In a difference of two such densities of one variable the choice cancels, but in a single one it does not. A `VonMises` is the exception: its density is always per radian, so the choice cancels only if the other density is per radian too.
 
 A family with no unit rule, such as `LogNormal`, needs its unit. It must be the unit of the unit system, as in {doc}`give-a-site-units`:
 

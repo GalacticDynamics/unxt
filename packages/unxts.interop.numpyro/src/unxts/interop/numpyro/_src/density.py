@@ -68,7 +68,12 @@ def log_prob(
         # `unitful` advises its `units=`, which here is this function's `unit=`.
         msg = re.sub(rf"units=\{{'{_SITE}': (.+?)\}}( to unitful)?", r"unit=\1", str(e))
         msg = msg.replace("units=", "unit=")
-        if unit is None and "expected dimensionless" in msg and not carrying_params(d):
-            msg += " A family with no unit rule needs its unit, as in unit='kpc'."
+        if (
+            unit is None
+            and "expected dimensionless" in msg
+            and not carrying_params(d)
+            and not getattr(d.support, "is_discrete", False)  # a count has no unit
+        ):
+            msg += " A family with no unit rule needs its unit: pass unit=."
         raise UnitfulError(msg) from e
     return site["fn"].log_prob(site["value"])

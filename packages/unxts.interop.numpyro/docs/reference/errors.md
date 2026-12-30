@@ -49,7 +49,7 @@ The message adds a sentence when `unitful` is used as a `with` context. Inferenc
 
 `Site '<name>': value has dimension <dimension>, expected <expected>.`
 : **When.** A value's dimension differs from the site's dimension.
-  **Fix.** Pass a value of the site's dimension. In `log_prob`, a family with no unit rule needs `unit=`, and the message says so.
+  **Fix.** Pass a value of the site's dimension. In `log_prob`, a continuous family with no unit rule needs `unit=`, and the message says so.
 
 `Site '<name>': has unit <unit> in one place and <unit> in another. A site needs one unit in every call and in both branches of a cond.`
 : **When.** One site name gets two different site units. This happens when the two branches of a `cond` sample a site in different units, or when a site's unit changes between calls.
@@ -148,4 +148,4 @@ The function `log_prob` takes `unit=` instead, for its one distribution. Its mes
 
 ## Other exceptions
 
-`unitful` raises `TypeError` for a call without a model, `unitful(None, usys)`, and for a `usys` that is neither a unit system nor a string. A string that names no registered unit system raises `ValueError`. `log_prob` raises `TypeError` for a value of `None`.
+`unitful` raises `TypeError` for a call without a model, `unitful(None, usys)`, and for a `usys` that is neither a unit system nor a string; `log_prob` does the same for its `usys`. A string that names no registered unit system raises `ValueError`. `log_prob` raises `TypeError` for a value of `None`.
