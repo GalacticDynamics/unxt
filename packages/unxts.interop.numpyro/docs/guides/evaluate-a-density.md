@@ -39,7 +39,7 @@ The result is the density of the prior:
 
 The density is per unit of the unit system. Use the one that the model runs under. In a difference of two such densities of one variable the choice cancels, but in a single one it does not. A `VonMises` is the exception: its density is always per radian, so the choice cancels only if the other density is per radian too.
 
-A family with no unit rule, such as `LogNormal`, needs its unit. It must be the unit of the unit system, as in {doc}`give-a-site-units`:
+A family with no unit rule, such as `LogNormal`, needs its unit. It must be a dimension or the unit of the unit system, as in {doc}`give-a-site-units`:
 
 ```python
 >>> r = u.Q(2000.0, "pc")
