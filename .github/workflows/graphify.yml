@@ -36,7 +36,7 @@ jobs:
     steps:
       - name: Mint a GitHub App token
         id: app-token
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           app-id: ${{ secrets.GRAPHIFY_APP_ID }}
           private-key: ${{ secrets.GRAPHIFY_APP_PRIVATE_KEY }}
@@ -46,7 +46,7 @@ jobs:
           persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
       # The version is pinned once, in `.pre-commit-config.yaml`, so this job
       # clusters the graph exactly the way the commit hook does.
@@ -79,7 +79,7 @@ jobs:
 
       - name: Open pull request
         if: steps.drift.outputs.drifted == 'true'
-        uses: peter-evans/create-pull-request@5f6978faf089d4d20b00c7766989d076bb2fc7f1 # v8.1.1
+        uses: peter-evans/create-pull-request@e5b5aa8e18f676760a46ca8f5678522165749f77 # v8.1.5
         with:
           token: ${{ steps.app-token.outputs.token }}
           # `main` requires signed commits. Without this the action pushes with
