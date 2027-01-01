@@ -314,7 +314,7 @@ True
 
 ## `register_ufunc`
 
-NumPy ufuncs reach quantities through `__array_ufunc__`. The **built-in** ufuncs already work — they delegate to the matching `quaxed.numpy` function, which propagates units:
+NumPy ufuncs reach quantities through `__array_ufunc__`. The **built-in** ufuncs already work — they delegate to the matching `quaxed.numpy` function, which propagates units. (For a 64-bit `StaticQuantity`, some compute in NumPy instead.)
 
 ```{code-block} python
 >>> import numpy as np

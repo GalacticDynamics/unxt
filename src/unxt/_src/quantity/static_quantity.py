@@ -22,9 +22,6 @@ from .register_ufuncs import _UFUNC_REGISTRY
 from .value import TRACED_VALUE_MSG, StaticValue
 from unxt.units import AbstractUnit
 
-# What JAX cuts to 32 bits, unless ``jax_enable_x64`` is set
-_WIDE = tuple(np.dtype(t) for t in ("int64", "uint64", "float64", "complex128"))
-
 # NumPy functions of one quantity whose result has its unit
 _KEEPS_UNIT = (np.sum, np.mean, np.max, np.min, np.amax, np.amin)
 
@@ -34,62 +31,56 @@ def _is_narrowed(x: Any, /) -> bool:
     if not isinstance(x, StaticQuantity):
         return False
     dtype = x.value.array.dtype
-    return dtype in _WIDE and jax.dtypes.canonicalize_dtype(dtype) != dtype
+    return jax.dtypes.canonicalize_dtype(dtype) != dtype
 
 
 def _is_plain(x: Any, /) -> bool:
     """Whether `x` is a Python number, or a NumPy scalar or array of numbers."""
-    # Exact types: an `astropy.units.Quantity` is an `ndarray` too.
-    exact = (bool, int, float, complex, np.ndarray)
-    dtype = getattr(x, "dtype", np.dtype(float))  # Python numbers have none
-    return (
-        (type(x) in exact or isinstance(x, np.generic))
-        and dtype.kind in "biufc"
-        and dtype.char not in "gG"  # JAX has no long double, so refuse it there
-    )
+    if type(x) in {bool, int, float, complex}:
+        return True
+    # Not a subclass of `ndarray`: an `astropy.units.Quantity` is one.
+    # pylint: disable-next=unidiomatic-typecheck
+    if type(x) is not np.ndarray and not isinstance(x, np.generic):
+        return False
+    # No long double: JAX has none, so a later use of the result would fail.
+    return x.dtype.kind in "biufc" and x.dtype.char not in "gG"
 
 
 def _arithmetic(func: np.ufunc, x: Any, y: Any, /) -> Any:
     """Return ``func(x, y)`` computed by NumPy, or None to leave it to JAX.
 
-    NumPy computes it if one operand is a static quantity that JAX would narrow
-    and the other is a plain number or array. JAX would round that other one to 32
-    bits before a rule for quantities sees it.
+    JAX rounds a plain number or array to 32 bits before a rule for quantities
+    sees it, so this cannot be such a rule.
     """
     if _is_narrowed(x) and _is_plain(y):
-        q = x
+        q, unit = x, x.unit
     elif _is_narrowed(y) and _is_plain(x):
-        q = y
+        q, unit = y, y.unit**-1 if func is np.divide else y.unit
     else:
         return None
     if func in (np.add, np.subtract):  # a plain number has no unit
-        q = uapi.uconvert(one, q)
-    value = q.value.array
-    if _is_plain(y):
-        return StaticQuantity(func(value, y), q.unit)
-    return StaticQuantity(func(x, value), q.unit**-1 if func is np.divide else q.unit)
+        unit = one
+        value = uapi.ustrip(one, q)
+    else:
+        value = q.value.array
+    return StaticQuantity(func(value, y) if q is x else func(x, value), unit)
 
 
 def _in_numpy(func: Any, args: Any, kwargs: Any, /) -> Any:
     """Evaluate a NumPy function in NumPy, or return None to leave it to JAX."""
-    if func in _KEEPS_UNIT:
-        if (
-            len(args) in (1, 2)
-            and _is_narrowed(args[0])
-            and kwargs.keys() <= {"axis", "keepdims"}
-        ):
-            q, *axis = args
-            return StaticQuantity(func(q.value.array, *axis, **kwargs), q.unit)
-    elif func is np.concatenate and len(args) in (1, 2) and kwargs.keys() <= {"axis"}:
-        qs, *axis = args
-        if (
-            isinstance(qs, (list, tuple))
-            and all(isinstance(q, StaticQuantity) for q in qs)
-            and any(map(_is_narrowed, qs))
-        ):
-            unit = qs[0].unit
-            arrays = [uapi.ustrip(unit, q) for q in qs]
-            return StaticQuantity(func(arrays, *axis, **kwargs), unit)
+    if len(args) not in (1, 2) or not kwargs.keys() <= {"axis", "keepdims"}:
+        return None
+    x, *axis = args
+    if func in _KEEPS_UNIT and _is_narrowed(x):
+        return StaticQuantity(func(x.value.array, *axis, **kwargs), x.unit)
+    if (
+        func is np.concatenate
+        and isinstance(x, (list, tuple))
+        and all(isinstance(q, StaticQuantity) for q in x)
+        and any(map(_is_narrowed, x))
+    ):
+        arrays = [uapi.ustrip(x[0].unit, q) for q in x]
+        return StaticQuantity(func(arrays, *axis, **kwargs), x[0].unit)
     return None
 
 
@@ -127,18 +118,15 @@ class StaticQuantity(AbstractQuantity):
     >>> u.StaticQuantity(jnp.array([1.0, 2.0]), "m")
     StaticQuantity(array([1., 2.], dtype=float32), unit='m')
 
-    A 64-bit value is kept as it is, also by comparisons between static
-    quantities, and by ``+``, ``-``, ``*`` and ``/`` with static quantities of the
-    same dtype, NumPy values and Python numbers. The same holds for `numpy.sum`,
-    `numpy.mean`, `numpy.max`, `numpy.min` and `numpy.concatenate` of a list
-    of static quantities, with no arguments other than ``axis`` and ``keepdims``.
-    The dtype follows NumPy, so ``int64`` with a NumPy ``uint64`` gives ``float64``.
+    A 64-bit value keeps its 64 bits in comparisons and in ``+``, ``-``, ``*`` and
+    ``/`` with static quantities of the same dtype, NumPy values and Python
+    numbers. So it does in `numpy.sum`, `numpy.mean`, `numpy.max`, `numpy.min` and
+    `numpy.concatenate`, if called with at most ``axis`` and ``keepdims``.
 
-    JAX takes part in the rest: arithmetic between static quantities of two
-    dtypes, the quotient of two static integers, floor division, remainder,
-    powers that are not integers and other NumPy functions. It uses 32 bits
-    unless ``jax_enable_x64`` is set, so the result can lose digits, or be wrong
-    for a large integer.
+    JAX computes the rest, such as the quotient of two static integers, floor
+    division, and arithmetic between two dtypes. It uses 32 bits unless
+    ``jax_enable_x64`` is set, so the result can lose digits, or be wrong for a
+    large integer.
 
     >>> -u.StaticQuantity(np.int64(2**40), "m")
     StaticQuantity(array(-1099511627776), unit='m')
@@ -277,10 +265,13 @@ class StaticQuantity(AbstractQuantity):
     def __array_ufunc__(
         self, ufunc: np.ufunc, method: str, *inputs: Any, **kwargs: Any
     ) -> Any:
-        """Dispatch to `quaxed.numpy`, as the operators do."""
-        binary = (np.add, np.subtract, np.multiply, np.divide)
-        registered = ufunc in _UFUNC_REGISTRY  # that handler goes first
-        if ufunc in binary and method == "__call__" and not kwargs and not registered:
+        """Dispatch to `quaxed.numpy`, or stay in NumPy as the operators do."""
+        if (
+            ufunc in (np.add, np.subtract, np.multiply, np.divide)
+            and ufunc not in _UFUNC_REGISTRY  # a registered handler goes first
+            and method == "__call__"
+            and not kwargs
+        ):
             out = _arithmetic(ufunc, *inputs)
             if out is not None:
                 return out

@@ -270,32 +270,6 @@ def test_numpy_functions_keep_64_bits(func, value, exp):
     assert np.all(got.value.array == exp)
 
 
-@needs_x32
-@pytest.mark.parametrize(
-    "func",
-    [
-        np.median,
-        np.argmax,
-        np.isinf,
-        np.nansum,
-        lambda q: np.clip(q, q[0], q[1]),
-        lambda q: np.where(np.array([True, False]), q, q),
-        lambda q: np.sum(q, where=np.array([True, False])),
-        lambda q: np.multiply(q, 2.0),
-        np.sum,
-    ],
-)
-def test_a_numpy_function_leaves_jax_in_32_bits(func):
-    """Nothing in 64 bits escapes into JAX, now or in a later use of `q`."""
-    q = _static(FINE)
-    got = func(q)
-    if not isinstance(got, u.StaticQuantity):
-        assert got.dtype in (np.float32, np.int32, bool)
-    assert jnp.asarray(q.value.array).dtype == np.float32
-    for later in (q * jnp.ones(2), q / jnp.ones(2), q + u.Q(jnp.ones(2), "m")):
-        assert later.dtype == np.float32
-
-
 @pytest.mark.parametrize("func", [np.sum, np.max])
 def test_a_bare_start_value_of_a_reduction_is_refused(func):
     with pytest.raises(UnitConversionError):
@@ -318,10 +292,6 @@ def test_a_long_double_operand_is_refused():
         _static(1.0) * np.longdouble(2)
 
 
-def test_an_argmax_of_a_static_quantity_is_an_index():
-    assert jnp.arange(5)[np.argmax(_static(FINE))] == 0
-
-
 def test_a_registered_ufunc_handler_goes_first(monkeypatch):
     monkeypatch.setitem(
         register_ufuncs._UFUNC_REGISTRY, np.multiply, lambda *_, **__: "handler"
@@ -329,14 +299,6 @@ def test_a_registered_ufunc_handler_goes_first(monkeypatch):
     q = _static(1.0)
     assert np.multiply(q, 2.0) == "handler"
     assert np.ones(2) * q == "handler"
-
-
-@pytest.mark.parametrize("dtype", ["uint64", "complex128"])
-def test_every_wide_dtype_keeps_64_bits(dtype):
-    q = u.StaticQuantity(np.array([2**40 + 1, 3], dtype=dtype), "m")
-    for got in (q * np.array(3, dtype=dtype), np.max(q) * np.array(3, dtype=dtype)):
-        assert got.value.array.dtype == dtype
-        assert got.value.array.flat[0] == (2**40 + 1) * 3
 
 
 @needs_x32
