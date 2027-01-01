@@ -118,15 +118,16 @@ class StaticQuantity(AbstractQuantity):
     >>> u.StaticQuantity(jnp.array([1.0, 2.0]), "m")
     StaticQuantity(array([1., 2.], dtype=float32), unit='m')
 
-    A 64-bit value keeps its 64 bits in comparisons and in ``+``, ``-``, ``*`` and
-    ``/`` with static quantities of the same dtype, NumPy values and Python
-    numbers. So it does in `numpy.sum`, `numpy.mean`, `numpy.max`, `numpy.min` and
-    `numpy.concatenate`, if called with at most ``axis`` and ``keepdims``.
+    A 64-bit value keeps its 64 bits in ``+``, ``-``, ``*`` and ``/`` with static
+    quantities of the same dtype, NumPy values and Python numbers, and in
+    comparisons with static quantities of the same dtype. So it does in
+    `numpy.sum`, `numpy.mean`, `numpy.max`, `numpy.min` and `numpy.concatenate`, if
+    called with at most ``axis`` and ``keepdims``.
 
-    JAX computes the rest, such as the quotient of two static integers, floor
-    division, and arithmetic between two dtypes. It uses 32 bits unless
-    ``jax_enable_x64`` is set, so the result can lose digits, or be wrong for a
-    large integer.
+    JAX takes part in the rest, such as comparisons with a plain number or array,
+    the quotient of two static integers, floor division, and arithmetic between
+    two dtypes. It uses 32 bits unless ``jax_enable_x64`` is set, so the result can
+    lose digits, or be wrong for a large integer.
 
     >>> -u.StaticQuantity(np.int64(2**40), "m")
     StaticQuantity(array(-1099511627776), unit='m')

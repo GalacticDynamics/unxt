@@ -301,6 +301,14 @@ def test_a_registered_ufunc_handler_goes_first(monkeypatch):
     assert np.ones(2) * q == "handler"
 
 
+@pytest.mark.parametrize("dtype", ["uint64", "complex128"])
+def test_every_wide_dtype_keeps_64_bits(dtype):
+    q = u.StaticQuantity(np.array([2**40 + 1, 3], dtype=dtype), "m")
+    for got in (q * np.array(3, dtype=dtype), np.max(q) * np.array(3, dtype=dtype)):
+        assert got.value.array.dtype == dtype
+        assert got.value.array.flat[0] == (2**40 + 1) * 3
+
+
 @needs_x32
 def test_a_32_bit_static_quantity_stays_32_bit():
     q = u.StaticQuantity(np.array([1.0, 2.0], dtype=np.float32), "m")
