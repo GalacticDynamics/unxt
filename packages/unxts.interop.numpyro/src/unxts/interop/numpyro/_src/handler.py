@@ -58,6 +58,17 @@ def _dimensionless(name: str, what: str, v: Any) -> Any:
     return u.ustrip("", v)
 
 
+def _strip_in(name: str, unit: Any, v: Any) -> Any:
+    """Strip a Quantity in the site's `unit`; raise if the dimension differs."""
+    if u.dimension_of(v) != u.dimension_of(unit):
+        err = (
+            f"Site '{name}': value has dimension {u.dimension_of(v)}, "
+            f"expected {u.dimension_of(unit)}."
+        )
+        raise UnitfulError(err)
+    return u.ustrip(unit, v)
+
+
 def _is_unit_free(x: object) -> bool:
     """Whether `x` is concrete and every element is zero or infinite."""
     if isinstance(x, jax.core.Tracer):
@@ -216,13 +227,7 @@ class _OuterStripper(Messenger):
                     "unit of usys, or pass the Quantity as the init value."
                 )
             raise UnitfulError(err)
-        if u.dimension_of(v) != u.dimension_of(unit):
-            err = (
-                f"Site '{name}': value has dimension {u.dimension_of(v)}, "
-                f"expected {u.dimension_of(unit)}."
-            )
-            raise UnitfulError(err)
-        msg["value"] = u.ustrip(unit, v)
+        msg["value"] = _strip_in(name, unit, v)
 
     # The post-process pass checks values set while the site ran. A callable
     # `param` init that returns a Quantity is one: `unitful` saw only the

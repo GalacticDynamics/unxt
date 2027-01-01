@@ -45,6 +45,10 @@ A JAX error about the carry structure, or `TypeError: Cannot convert 'Quantity' 
 : **Cause.** The start value does not match what the step returns. With `rewrap=True`, it is in a unit other than the `usys` unit. With `rewrap=False`, it is a `Quantity` and not bare.
   **Fix.** Give the start value as the step returns it: a `Quantity` in the `usys` unit, or bare with `rewrap=False` ({doc}`use-scan-and-cond`).
 
+`numpyro.infer.util.unconstrain_fn` raises a `UnitConversionError` or a `TypeError`, or returns a `Quantity`
+: **Cause.** It applies the transforms to the `params` dict directly, so a `Quantity` in it is never stripped. A constrained site fails. An unconstrained site returns the `Quantity` in the unit given, with no error.
+  **Fix.** Pass `strip_units(params, M)`.
+
 `UnitConversionError`, such as `'kpc' (length) and '' (dimensionless) are not convertible`
 : **Cause.** A distribution with `Quantity` parameters ran where `unitful` could not strip it. There are four usual causes.
   **Fix.** If `reparam` is inside `unitful`, move it outside ({doc}`place-handlers`). If an SVI guide has no handler, wrap it as `unitful(guide, M.usys)` ({doc}`fit-with-svi`). If a `block` inside `unitful` hides the site, move the `block` outside. If you score a site recorded by a `trace` inside `unitful`, move the `trace` outside.

@@ -11,5 +11,7 @@
 
 .. autofunction:: attach_units
 
+.. autofunction:: strip_units
+
 .. autoexception:: UnitfulError
 ```
