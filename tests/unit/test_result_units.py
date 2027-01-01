@@ -7,13 +7,14 @@ import jax.export
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from astropy.units import UnitConversionError
+from astropy.units import UnitConversionError, km
 
 import quaxed.lax as qlax
 import quaxed.numpy as qnp
 import quaxed.scipy.special as qsp
 
 import unxt as u
+from unxt._src.quantity import register_ufuncs
 
 M = u.Q([1.0, 2.0, 3.0], "m")
 
@@ -178,6 +179,165 @@ def test_static_values_keep_64_bits(func, exp):
     got = func(static(BIG))
     assert isinstance(got, u.StaticQuantity)
     assert int(got.value.array) == exp
+
+
+FINE = 1 + 2.0**-40  # 1 in 32 bits
+ODD = 2**40 + 1  # 2**40 in float32, and 1 in int32
+OPERATORS = {
+    np.add: operator.add,
+    np.subtract: operator.sub,
+    np.multiply: operator.mul,
+    np.divide: operator.truediv,
+}
+needs_x32 = pytest.mark.skipif(
+    jax.config.jax_enable_x64, reason="JAX keeps 64 bits itself"
+)
+
+
+def _static(value, unit="m"):
+    return u.StaticQuantity(np.array([value, value]), unit)
+
+
+@needs_x32
+@pytest.mark.parametrize("func", [np.add, np.subtract, np.multiply, np.divide])
+@pytest.mark.parametrize("value", [np.array([1.1, 3.3]), np.array([ODD, 3])], ids=str)
+@pytest.mark.parametrize(
+    "other",
+    [
+        3,
+        0.1,
+        True,
+        0.1 + 0.3j,
+        np.float64(0.1),
+        np.float32(0.1),
+        np.int64(ODD),
+        np.array([0.1, 0.7]),
+        np.array([2, 5], np.int8),
+    ],
+    ids=repr,
+)
+def test_arithmetic_with_a_plain_number_is_that_of_numpy(func, value, other):
+    """Exactly, so `other` keeps its 64 bits too."""
+    op = OPERATORS[func]
+    unit = "" if func in (np.add, np.subtract) else "m"
+    q = u.StaticQuantity(value, unit)
+    for got, exp in (
+        (op(q, other), func(value, other)),
+        (op(other, q), func(other, value)),
+        (func(q, other), func(value, other)),
+        (func(other, q), func(other, value)),
+    ):
+        assert isinstance(got, u.StaticQuantity)
+        assert got.dtype == exp.dtype
+        assert np.array_equal(got.value.array, exp)
+    assert op(q, other).unit == u.unit(unit)
+    assert op(other, q).unit == u.unit("1 / m" if func is np.divide else unit)
+
+
+@needs_x32
+def test_a_sum_with_a_plain_number_needs_a_dimensionless_quantity():
+    got = _static(FINE, "km / m") + 0.1
+    assert got.unit == u.unit("")
+    assert np.all(got.value.array == 1000 * FINE + 0.1)
+    for func in (operator.add, operator.sub):
+        for args in ((_static(1.0), 0.1), (0.1, _static(1.0))):
+            with pytest.raises(UnitConversionError):
+                func(*args)
+
+
+@needs_x32
+@pytest.mark.parametrize(
+    ("func", "value", "exp"),
+    [
+        (np.max, FINE, FINE),
+        (np.min, FINE, FINE),
+        (np.mean, FINE, FINE),
+        (np.mean, ODD, float(ODD)),
+        (lambda q: np.sum(q, axis=0, keepdims=True), FINE, 2 * FINE),
+        (lambda q: np.sum(q, 0), FINE, 2 * FINE),
+        (lambda q: np.concatenate([q, q])[3], FINE, FINE),
+        (
+            lambda q: np.concatenate((q, _static(FINE, "km")), axis=0)[3],
+            FINE,
+            1000 * FINE,
+        ),
+    ],
+)
+def test_numpy_functions_keep_64_bits(func, value, exp):
+    got = func(_static(value))
+    assert isinstance(got, u.StaticQuantity)
+    assert got.dtype == np.float64
+    assert np.all(got.value.array == exp)
+
+
+@pytest.mark.parametrize("func", [np.sum, np.max])
+def test_a_bare_start_value_of_a_reduction_is_refused(func):
+    with pytest.raises(UnitConversionError):
+        func(_static(FINE), initial=9.0)
+
+
+def test_other_ufunc_arguments_and_methods_are_not_ignored():
+    q = _static(1.0)
+    assert np.add.reduce(q).unit == u.unit("m")
+    for kw in ({"out": np.zeros(2)}, {"where": np.array([True, False])}):
+        with pytest.raises(NotImplementedError):
+            np.multiply(q, 2.0, **kw)
+
+
+@pytest.mark.skipif(
+    np.dtype(np.longdouble) == np.float64, reason="long double is float64"
+)
+def test_a_long_double_operand_is_refused():
+    with pytest.raises((TypeError, ValueError), match=r"float128|longdouble"):
+        _static(1.0) * np.longdouble(2)
+
+
+def test_a_registered_ufunc_handler_goes_first(monkeypatch):
+    monkeypatch.setitem(
+        register_ufuncs._UFUNC_REGISTRY, np.multiply, lambda *_, **__: "handler"
+    )
+    q = _static(1.0)
+    assert np.multiply(q, 2.0) == "handler"
+    assert np.ones(2) * q == "handler"
+
+
+@pytest.mark.parametrize("dtype", ["uint64", "complex128"])
+def test_every_wide_dtype_keeps_64_bits(dtype):
+    q = u.StaticQuantity(np.array([2**40 + 1, 3], dtype=dtype), "m")
+    for got in (q * np.array(3, dtype=dtype), np.max(q) * np.array(3, dtype=dtype)):
+        assert got.value.array.dtype == dtype
+        assert got.value.array.flat[0] == (2**40 + 1) * 3
+
+
+@needs_x32
+def test_a_32_bit_static_quantity_stays_32_bit():
+    q = u.StaticQuantity(np.array([1.0, 2.0], dtype=np.float32), "m")
+    for got in (2.0 * q, q / 2, np.sum(q), np.concatenate([q, q])):
+        assert got.dtype == np.float32
+
+
+@needs_x32
+def test_a_jax_operand_leaves_the_precision_to_jax():
+    q, x = _static(FINE), u.Q(jnp.ones(2), "m")
+    for got in (q + x, np.concatenate([q, x]), np.multiply(q, jnp.ones(2))):
+        assert got.dtype == np.float32
+
+
+def test_a_foreign_quantity_keeps_its_unit():
+    got = _static(1.0) * (np.ones(2) * km)
+    assert u.unit_of(got) == u.unit("m km")
+
+
+def test_a_numpy_function_checks_the_units():
+    with pytest.raises(UnitConversionError):
+        np.concatenate([_static(1.0), _static(1.0, "s")])
+
+
+@pytest.mark.skipif(jax.config.jax_enable_x64, reason="the traced x has 32 bits")
+def test_static_times_a_python_number_under_jit():
+    q = u.StaticQuantity(np.array([1.0, 2.0]), "m")
+    got = jax.jit(lambda x: x * u.ustrip("m", 2.0 * q))(jnp.ones(2))
+    assert np.array_equal(got, [2.0, 4.0])
 
 
 @pytest.mark.parametrize(
