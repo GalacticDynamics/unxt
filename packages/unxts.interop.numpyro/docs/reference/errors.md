@@ -1,6 +1,6 @@
 # Errors
 
-`unitful` and `attach_units` raise `UnitfulError`, a subclass of `ValueError`, when a site's units are missing, inconsistent or unsupported. Most messages start with the name of the site. This page lists every message, grouped by what it is about. Text in angle brackets, such as `<name>`, stands for a value filled in at run time.
+`unitful`, `attach_units` and `log_prob` raise `UnitfulError`, a subclass of `ValueError`, when a site's units are missing, inconsistent or unsupported. Most messages start with the name of the site, which is `log_prob` for the function of that name. This page lists every message, grouped by what it is about. Text in angle brackets, such as `<name>`, stands for a value filled in at run time.
 
 ## Distribution parameters
 
@@ -49,7 +49,7 @@ The message adds a sentence when `unitful` is used as a `with` context. Inferenc
 
 `Site '<name>': value has dimension <dimension>, expected <expected>.`
 : **When.** A value's dimension differs from the site's dimension.
-  **Fix.** Pass a value of the site's dimension.
+  **Fix.** Pass a value of the site's dimension. In `log_prob`, a continuous family with no unit rule needs `unit=`, and the message says so.
 
 `Site '<name>': has unit <unit> in one place and <unit> in another. A site needs one unit in every call and in both branches of a cond.`
 : **When.** One site name gets two different site units. This happens when the two branches of a `cond` sample a site in different units, or when a site's unit changes between calls.
@@ -73,6 +73,8 @@ The message adds a sentence when `unitful` is used as a `with` context. Inferenc
 <!-- prettier-ignore-end -->
 
 ## The `units=` keyword
+
+The function `log_prob` takes `unit=` instead, for its one distribution. Its messages are the same with `unit=` in place of `units=`, such as `pass unit='kpc'`. An entry in the `units=` of `unitful` does not reach it.
 
 <!-- prettier-ignore-start -->
 `Site '<name>': units= takes a dimension or a unit, such as 'length' or 'kpc', got <value>.`
@@ -146,4 +148,4 @@ The message adds a sentence when `unitful` is used as a `with` context. Inferenc
 
 ## Other exceptions
 
-`unitful` raises `TypeError` for a call without a model, `unitful(None, usys)`, and for a `usys` that is neither a unit system nor a string. A string that names no registered unit system raises `ValueError`.
+`unitful` raises `TypeError` for a call without a model, `unitful(None, usys)`, and for a `usys` that is neither a unit system nor a string; `log_prob` does the same for its `usys`. A string that names no registered unit system raises `ValueError`. `log_prob` raises `TypeError` for a value of `None`.

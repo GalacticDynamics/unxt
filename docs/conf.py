@@ -244,6 +244,7 @@ nitpick_ignore = [
     # bare ``ndarray``/``Union`` spellings, an unimported ``st.DrawFn`` alias,
     # and private modules of third-party dependencies that publish no inventory.
     ("py:class", "ndarray"),
+    ("py:class", "numpyro.distributions.distribution.Distribution"),
     ("py:obj", "DIMENSION_NAMES"),  # a constant, not documented as a target
     ("py:data", "typing.Union"),
     ("py:obj", "typing.Args"),
